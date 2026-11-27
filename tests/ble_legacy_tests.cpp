@@ -5,6 +5,7 @@
 #include <cstring>
 #include <deque>
 #include <vector>
+#include <utility>
 
 namespace
 {
@@ -42,6 +43,10 @@ DroneStateV1 exampleState()
 class FakeGap : public RidBleTransport
 {
 public:
+    // Automatic completions occur at poll time. Manual timing probes retain
+    // their supplied evidence. The live clock models the ESP32 transport.
+    uint32_t now=0;
+    uint32_t publicationNowMs() const override { return now; }
     bool complete = true, active = false;
     int32_t initError = 0, configError = 0, startError = 0, stopError = 0;
     int32_t configCompletion = 0, startCompletion = 0, stopCompletion = 0;
@@ -84,6 +89,7 @@ public:
         if (events.empty()) return false;
         event = events.front();
         events.pop_front();
+        if(complete){event.completedMs=now;event.timeAvailable=true;}
         if (event.status == 0 && event.type == RidBleEventType::STARTED)
         {
             active = true;
@@ -94,7 +100,21 @@ public:
     }
 };
 
-void run(RidBleBroadcaster& b, const DroneStateV1& state, uint32_t origin,
+// Keep these legacy fixtures' snapshot and transport clock coherent, including
+// wraparound. Production uses the independent ESP32 transport clock instead.
+class ClockedBroadcaster:public RidBleBroadcaster
+{
+public:
+    template<typename... Args> ClockedBroadcaster(FakeGap& gap,Args&&... args)
+        :RidBleBroadcaster(gap,std::forward<Args>(args)...),gap(gap){}
+    void update(uint32_t now,const DroneStateV1& state,
+                const RidLocationAgeInfo& age=RidLocationAgeInfo())
+    {gap.now=now;RidBleBroadcaster::update(now,state,age);}
+private:
+    FakeGap& gap;
+};
+
+void run(ClockedBroadcaster& b, const DroneStateV1& state, uint32_t origin,
          uint32_t duration, uint32_t step = 1)
 {
     for (uint32_t dt = 0; dt < duration; dt += step) b.update(origin + dt, state);
@@ -156,7 +176,7 @@ void schedulingAndCounters()
 {
     diagnostics.clear();
     FakeGap gap;
-    RidBleBroadcaster b(gap, devIdentity(), report);
+    ClockedBroadcaster b(gap, devIdentity(), report);
     CHECK(!b.healthy());
     CHECK(b.begin(0));
     CHECK(!b.begin(0));
@@ -201,7 +221,7 @@ void dwellAndLatestState()
     diagnostics.clear();
     FakeGap gap;
     RidBasicIdV1 invalid; // Unconfigured: Location must still be sent.
-    RidBleBroadcaster b(gap, invalid, report);
+    ClockedBroadcaster b(gap, invalid, report);
     CHECK(b.begin(0));
     CHECK(!b.basicIdAvailable());
     auto s = exampleState();
@@ -236,7 +256,7 @@ void dwellAndLatestState()
     FakeGap malformedGap;
     auto malformed = devIdentity();
     malformed.uasId[4] = '0';
-    RidBleBroadcaster malformedB(malformedGap, malformed);
+    ClockedBroadcaster malformedB(malformedGap, malformed);
     CHECK(malformedB.begin(0));
     CHECK(!malformedB.basicIdAvailable());
     run(malformedB, s, 0, 2000);
@@ -248,7 +268,7 @@ void rolloverAndDelayedLoop()
 {
     diagnostics.clear();
     FakeGap gap;
-    RidBleBroadcaster b(gap, devIdentity(), report);
+    ClockedBroadcaster b(gap, devIdentity(), report);
     const uint32_t origin = UINT32_MAX - 100;
     CHECK(b.begin(origin));
     run(b, exampleState(), origin, 5000);
@@ -257,7 +277,7 @@ void rolloverAndDelayedLoop()
 
     diagnostics.clear();
     FakeGap delayed;
-    RidBleBroadcaster late(delayed, devIdentity(), report);
+    ClockedBroadcaster late(delayed, devIdentity(), report);
     CHECK(late.begin(0));
     run(late, exampleState(), 0, 3); // Location started at t=2.
     late.update(2000, exampleState()); // Request stop after a long main-loop stall.
@@ -279,7 +299,7 @@ void delayedConfiguration()
 {
     diagnostics.clear();
     FakeGap gap;
-    RidBleBroadcaster b(gap, devIdentity(), report);
+    ClockedBroadcaster b(gap, devIdentity(), report);
     auto s = exampleState();
     CHECK(b.begin(0));
     b.update(0, s);
@@ -301,7 +321,7 @@ void delayedConfiguration()
     // A queued callback observed after the deadline cannot start an old frame.
     diagnostics.clear();
     FakeGap lateGap;
-    RidBleBroadcaster late(lateGap, devIdentity(), report);
+    ClockedBroadcaster late(lateGap, devIdentity(), report);
     CHECK(late.begin(0));
     late.update(0, s);
     late.update(1000, s);
@@ -311,7 +331,7 @@ void delayedConfiguration()
     // Repeated telemetry changes cannot extend configuration indefinitely.
     diagnostics.clear();
     FakeGap changingGap;
-    RidBleBroadcaster changing(changingGap, devIdentity(), report);
+    ClockedBroadcaster changing(changingGap, devIdentity(), report);
     CHECK(changing.begin(0));
     changing.update(0, s);
     for (uint32_t now = 100; now < 1000; now += 100)
@@ -333,7 +353,7 @@ void failuresAreBounded()
     {
         diagnostics.clear();
         FakeGap gap;
-        RidBleBroadcaster b(gap, devIdentity(), report);
+        ClockedBroadcaster b(gap, devIdentity(), report);
         CHECK(b.begin(0));
         if (operation == 0) gap.configError = 73;
         if (operation == 1) gap.startError = 73;
@@ -354,7 +374,7 @@ void failuresAreBounded()
         if (operation == 0) gap.configCompletion = 91;
         if (operation == 1) gap.startCompletion = 91;
         if (operation == 2) gap.stopCompletion = 91;
-        RidBleBroadcaster b(gap, devIdentity(), report);
+        ClockedBroadcaster b(gap, devIdentity(), report);
         CHECK(b.begin(0));
         run(b, s, 0, 1000);
         const RidBleOperation op = operation == 0 ? RidBleOperation::CONFIGURE
@@ -365,7 +385,7 @@ void failuresAreBounded()
     {
         diagnostics.clear();
         FakeGap gap;
-        RidBleBroadcaster b(gap, devIdentity(), report);
+        ClockedBroadcaster b(gap, devIdentity(), report);
         CHECK(b.begin(0));
         uint32_t requested = 0;
         if (operation == 0)
@@ -398,7 +418,7 @@ void failuresAreBounded()
         diagnostics.clear();
         FakeGap gap;
         gap.complete = false;
-        RidBleBroadcaster b(gap, devIdentity(), report);
+        ClockedBroadcaster b(gap, devIdentity(), report);
         CHECK(b.begin(0));
         b.update(0, s);
         gap.events.push_back({type, 0});
@@ -411,7 +431,7 @@ void failuresAreBounded()
     diagnostics.clear();
     FakeGap failedInit;
     failedInit.initError = 42;
-    RidBleBroadcaster noStack(failedInit, devIdentity(), report);
+    ClockedBroadcaster noStack(failedInit, devIdentity(), report);
     CHECK(!noStack.begin(0));
     run(noStack, s, 0, 2000);
     CHECK(failedInit.configurations.empty());
@@ -423,7 +443,7 @@ void failuresAreBounded()
 void payloadPreservationAndUnchangedCounters()
 {
     FakeGap gap;
-    RidBleBroadcaster b(gap, devIdentity());
+    ClockedBroadcaster b(gap, devIdentity());
     CHECK(b.begin(0));
     const auto s = exampleState();
     uint8_t location[25], basic[25];
@@ -497,7 +517,7 @@ void locationAgeMonitoring()
 
     diagnostics.clear();
     FakeGap gap;
-    RidBleBroadcaster b(gap, devIdentity(), report);
+    ClockedBroadcaster b(gap, devIdentity(), report);
     CHECK(b.begin(1000));
     for (uint32_t now = 1000; now < 1003; ++now) b.update(now, s, monitor.snapshot(now));
     CHECK(gap.starts.size() == 1);
@@ -549,7 +569,7 @@ void activePacketAgeAndControllerGaps()
 {
     diagnostics.clear();
     FakeGap gap;
-    RidBleBroadcaster b(gap, devIdentity(), report);
+    ClockedBroadcaster b(gap, devIdentity(), report);
     CHECK(b.begin(0));
     auto s = exampleState();
     RidLocationAgeInfo age;
@@ -572,20 +592,26 @@ void activePacketAgeAndControllerGaps()
 
     FakeGap timedGap;
     timedGap.complete = false;
-    RidBleBroadcaster timed(timedGap, devIdentity());
+    ClockedBroadcaster timed(timedGap, devIdentity());
     CHECK(timed.begin(0));
     timed.update(0, s);
     timedGap.events.push_back({RidBleEventType::CONFIGURED, 0, 5, true});
+    timedGap.now=8;
     timed.update(8, s);
     timedGap.events.push_back({RidBleEventType::STARTED, 0, 10, true});
+    timedGap.now=12;
     timed.update(12, s);
     CHECK(timed.diagnostics(12).advertisingAgeMs == 2);
+    timedGap.now=260;
     timed.update(260, s);
     timedGap.events.push_back({RidBleEventType::STOPPED, 0, 263, true});
+    timedGap.now=270;
     timed.update(270, s);
     timedGap.events.push_back({RidBleEventType::CONFIGURED, 0, 273, true});
+    timedGap.now=280;
     timed.update(280, s);
     timedGap.events.push_back({RidBleEventType::STARTED, 0, 284, true});
+    timedGap.now=290;
     timed.update(290, s);
     const auto measured = timed.diagnostics(290);
     CHECK(measured.restartGapAvailable && measured.restartGapMs == 21);
@@ -646,7 +672,7 @@ void operatorScheduling()
         DelayedGap gap;
         gap.delayPolls = profile == 0 ? 0 : 2; // Completion observed after 10/30 ms.
         char identity[] = "VN.OP2026840001";
-        RidBleBroadcaster b(gap, devIdentity(), RidOperatorIdType::OPERATOR_ID, identity, report);
+        ClockedBroadcaster b(gap, devIdentity(), RidOperatorIdType::OPERATOR_ID, identity, report);
         // Caller input may change after construction; cached packet owns its bytes.
         std::memset(identity, 'X', sizeof(identity) - 1);
         CHECK(b.operatorIdAvailable());
@@ -710,7 +736,7 @@ void operatorRejectionAndIsolation()
     {
         diagnostics.clear();
         FakeGap gap;
-        RidBleBroadcaster b(gap, devIdentity(), RidOperatorIdType::OPERATOR_ID, text, report);
+        ClockedBroadcaster b(gap, devIdentity(), RidOperatorIdType::OPERATOR_ID, text, report);
         CHECK(b.begin(0) && !b.operatorIdAvailable());
         run(b, exampleState(), 0, 3000);
         CHECK(b.healthy());
@@ -728,20 +754,20 @@ void operatorRejectionAndIsolation()
     for (unsigned type : {1U, 200U, 201U, 255U})
     {
         FakeGap gap;
-        RidBleBroadcaster b(gap, devIdentity(), static_cast<RidOperatorIdType>(type), "VN.OP2026840001");
+        ClockedBroadcaster b(gap, devIdentity(), static_cast<RidOperatorIdType>(type), "VN.OP2026840001");
         CHECK(b.begin(0) && !b.operatorIdAvailable());
         run(b, exampleState(), 0, 1500);
         for (const auto& frame : gap.starts) CHECK(frame[6] != 0x52);
     }
     FakeGap operatorOnly;
     RidBasicIdV1 emptyBasic;
-    RidBleBroadcaster b(operatorOnly, emptyBasic, RidOperatorIdType::OPERATOR_ID, "VN.OP2026840001");
+    ClockedBroadcaster b(operatorOnly, emptyBasic, RidOperatorIdType::OPERATOR_ID, "VN.OP2026840001");
     CHECK(b.begin(0) && !b.basicIdAvailable() && b.operatorIdAvailable());
     run(b, exampleState(), 0, 3000);
     for (size_t i = 0; i < operatorOnly.starts.size(); ++i)
         CHECK(operatorOnly.starts[i][6] == (i % 2 == 0 ? 0x12 : 0x52));
     FakeGap locationOnly;
-    RidBleBroadcaster noIds(locationOnly, emptyBasic, RidOperatorIdType::OPERATOR_ID, "");
+    ClockedBroadcaster noIds(locationOnly, emptyBasic, RidOperatorIdType::OPERATOR_ID, "");
     CHECK(noIds.begin(0));
     run(noIds, exampleState(), 0, 2000);
     for (const auto& frame : locationOnly.starts) CHECK(frame[6] == 0x12);
@@ -752,7 +778,7 @@ void operatorFreshnessAndFailures()
 {
     diagnostics.clear();
     FakeGap gap;
-    RidBleBroadcaster b(gap, devIdentity(), RidOperatorIdType::OPERATOR_ID, "VN.OP2026840001", report);
+    ClockedBroadcaster b(gap, devIdentity(), RidOperatorIdType::OPERATOR_ID, "VN.OP2026840001", report);
     CHECK(b.begin(0));
     RidLocationAgeMonitor age;
     age.observeSystemTime(120000, 0);
@@ -789,7 +815,7 @@ void operatorFreshnessAndFailures()
     // An Operator ID start failure cannot invent a publication/counter advance.
     diagnostics.clear();
     FakeGap failed;
-    RidBleBroadcaster fault(failed, devIdentity(), RidOperatorIdType::OPERATOR_ID, "VN.OP2026840001", report);
+    ClockedBroadcaster fault(failed, devIdentity(), RidOperatorIdType::OPERATOR_ID, "VN.OP2026840001", report);
     CHECK(fault.begin(0));
     bool injected = false;
     for (uint32_t now = 0; now < 2000; ++now)
@@ -814,7 +840,7 @@ void operatorDeferredForLocation()
 {
     diagnostics.clear();
     FakeGap gap;
-    RidBleBroadcaster b(gap, devIdentity(), RidOperatorIdType::OPERATOR_ID, "VN.OP2026840001", report);
+    ClockedBroadcaster b(gap, devIdentity(), RidOperatorIdType::OPERATOR_ID, "VN.OP2026840001", report);
     CHECK(b.begin(0));
     run(b, exampleState(), 0, 509); // Location, Basic, Location; Operator is next.
     CHECK(gap.starts.size() == 3 && gap.starts.back()[6] == 0x12);

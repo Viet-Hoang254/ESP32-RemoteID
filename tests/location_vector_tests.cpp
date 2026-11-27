@@ -391,6 +391,11 @@ static void freshnessAndAdapter()
             compareReference(f.state, "SYSTEM_TIME boundary packet");
         }
         f.time(5001); f.position(5002); f.adapter.updateFreshness(5002);
+        check(!f.state.locationTimestampValid, "stale UTC recovery requires coherent evidence, first pair blocked");
+        compareReference(f.state, "SYSTEM_TIME recovering Unknown packet");
+        f.time(5101); f.position(5102); f.adapter.updateFreshness(5102);
+        check(!f.state.locationTimestampValid, "stale UTC recovery second pair blocked");
+        f.time(5201); f.position(5202); f.adapter.updateFreshness(5202);
         check(f.state.locationTimestampValid, "SYSTEM_TIME recovery");
         compareReference(f.state, "SYSTEM_TIME recovery packet");
     }

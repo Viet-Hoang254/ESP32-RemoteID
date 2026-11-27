@@ -17,6 +17,40 @@ constexpr uint32_t SCALED_PRESSURE_RX_TIMEOUT_MS = 1000;
 
 // Provisional firmware synchronization holdover policy, not an ASTM requirement.
 constexpr uint32_t SYSTEM_TIME_HOLDOVER_TIMEOUT_MS = 5000;
+// Bound correspondence to one raw FC boot domain. This reuses the existing
+// holdover horizon; it does not change any receive timeout or infer a rollover.
+constexpr uint32_t LOCATION_BOOT_SEPARATION_MS = SYSTEM_TIME_HOLDOVER_TIMEOUT_MS;
+
+// The existing Location path stores a signed UTC-minus-boot offset. Validate
+// the complete MAVLink UTC value before narrowing; this is an arithmetic range,
+// not evidence of UTC accuracy. Zero UTC retains the existing unavailable policy.
+static_assert(static_cast<uint64_t>(UINT32_MAX) <= static_cast<uint64_t>(INT64_MAX) / UINT64_C(1000),
+              "FC boot milliseconds must fit signed microseconds");
+
+bool locationUtcOffset(uint64_t utcUs, uint32_t bootMs, int64_t& offsetUs)
+{
+    if (utcUs == 0 || utcUs > static_cast<uint64_t>(INT64_MAX)) return false;
+    const int64_t utc = static_cast<int64_t>(utcUs);
+    const int64_t bootUs = static_cast<int64_t>(bootMs) * INT64_C(1000);
+    // Both operands are nonnegative and <= INT64_MAX, so their difference is
+    // representable (in particular, a negative offset is not itself invalid).
+    offsetUs = utc - bootUs;
+    return true;
+}
+
+bool locationUtcSample(int64_t offsetUs, uint32_t bootMs, uint32_t anchorBootMs, uint64_t& utcUs)
+{
+    const uint32_t distance = bootMs >= anchorBootMs ? bootMs - anchorBootMs : anchorBootMs - bootMs;
+    if (distance > LOCATION_BOOT_SEPARATION_MS) return false;
+    const int64_t bootUs = static_cast<int64_t>(bootMs) * INT64_C(1000);
+    // bootUs is nonnegative: addition cannot underflow. Check the upper bound
+    // BEFORE adding, then retain the existing strictly positive Unix UTC range.
+    if (offsetUs > INT64_MAX - bootUs) return false;
+    const int64_t sampleUs = offsetUs + bootUs;
+    if (sampleUs <= 0) return false;
+    utcUs = static_cast<uint64_t>(sampleUs);
+    return true;
+}
 } // namespace
 
 // ======================================================
@@ -26,6 +60,46 @@ constexpr uint32_t SYSTEM_TIME_HOLDOVER_TIMEOUT_MS = 5000;
 MavlinkAdapter::MavlinkAdapter(DroneStateV1& state)
     : state(state)
 {
+}
+
+RidUtcEvidenceInfo MavlinkAdapter::utcEvidence(uint32_t nowMs) const
+{
+    return utcEvidenceMonitor.snapshot(nowMs);
+}
+
+RidTakeoffTimingValidity MavlinkAdapter::takeoffTimingValidity() const
+{
+    RidTakeoffTimingValidity timing;
+    // Every decoded GPI records positionUpdatedMs, including at tick zero.
+    timing.positionUpdatedMsValid = globalPositionReceived;
+    // Set only when an actual HAE field is accepted, never from MSL altitude.
+    timing.geodeticAltitudeUpdatedMsValid = geodeticAltitudeTimingValid;
+    return timing;
+}
+
+RidTakeoffLifecycleInput MavlinkAdapter::takeoffLifecycle(uint32_t nowMs) const
+{
+    RidTakeoffLifecycleInput input;
+    input.nowMs = nowMs;
+    const bool heartbeatFresh = heartbeatReceived &&
+        static_cast<uint32_t>(nowMs - lastHeartbeatRxMs) < HEARTBEAT_RX_TIMEOUT_MS;
+    const bool extendedFresh = extendedStateReceived &&
+        static_cast<uint32_t>(nowMs - lastExtendedStateRxMs) < EXTENDED_STATE_RX_TIMEOUT_MS;
+
+    input.armed = armed;
+    input.armedValid = armedStateInitialized && heartbeatFresh;
+    input.armedUpdatedMs = lastHeartbeatRxMs;
+    input.armedTimingValid = armedStateInitialized && heartbeatReceived;
+
+    input.operationalStatus = state.operationalStatus;
+    const bool emergency = state.operationalStatus == RidOperationalStatus::EMERGENCY;
+    input.operationalStatusValid = state.operationalStatusValid && heartbeatFresh &&
+        (emergency || extendedFresh);
+    // GROUND/AIRBORNE are established by EXTENDED_SYS_STATE, with HEARTBEAT
+    // freshness required independently. Emergency originates from HEARTBEAT.
+    input.operationalStatusUpdatedMs = emergency ? lastHeartbeatRxMs : lastExtendedStateRxMs;
+    input.operationalStatusTimingValid = emergency ? heartbeatReceived : extendedStateReceived;
+    return input;
 }
 
 
@@ -38,6 +112,20 @@ void MavlinkAdapter::handleMessage(
     uint32_t nowMs
 )
 {
+    if (!sourceSeen)
+    {
+        sourceSeen = true; sourceSystem = msg.sysid; sourceComponent = msg.compid;
+    }
+    else if (msg.sysid != sourceSystem || msg.compid != sourceComponent)
+    {
+        // Caller source selection is fixed. Do not merge a foreign FC's clock,
+        // navigation or arming state into the selected FC's existing snapshot.
+        gpiConflict = true;
+        locationApplicabilityInput.latestReceivedMs = nowMs;
+        locationApplicabilityInput.reception = RidGpiReception::SOURCE_MISMATCH;
+        invalidateGpi();
+        return;
+    }
     switch (msg.msgid)
     {
         case MAVLINK_MSG_ID_HEARTBEAT:
@@ -49,7 +137,7 @@ void MavlinkAdapter::handleMessage(
             break;
 
         case MAVLINK_MSG_ID_GLOBAL_POSITION_INT:
-            handleGlobalPositionInt(msg, nowMs);
+            processGlobalPositionInt(msg, nowMs);
             break;
 
         case MAVLINK_MSG_ID_GPS_RAW_INT:
@@ -68,6 +156,149 @@ void MavlinkAdapter::handleMessage(
             // Message not used by Remote ID Location/Vector V1.
             break;
     }
+}
+
+void MavlinkAdapter::invalidateGpi()
+{
+    state.positionValid = false;
+    state.horizontalSpeedValid = state.trackDirectionValid = state.verticalSpeedValid = false;
+    state.heightValid = state.locationTimestampValid = state.timestampAccuracyValid = false;
+    locationApplicabilityInput.eventUsable = false;
+}
+
+void MavlinkAdapter::requireClockRecovery(bool systemBoundaryObserved)
+{
+    if (!clockResetPending)
+    {
+        if (sourceGeneration == UINT64_MAX) eventIdsExhausted = true;
+        else ++sourceGeneration;
+        clockResetAnchorSeen = false;
+    }
+    clockResetPending = true;
+    clockResetAnchorSeen = clockResetAnchorSeen || systemBoundaryObserved;
+    invalidateGpi();
+}
+
+void MavlinkAdapter::refreshLocationUtcEvidence(uint32_t nowMs)
+{
+    const auto e = utcEvidenceMonitor.snapshot(nowMs);
+    if (e.usableForClockConsistency) locationUtcEvidenceEstablished = true;
+    // Reuse the observer's decisions and recovery policy, never a second UTC
+    // delta algorithm. Initial OBSERVED evidence retains the existing startup
+    // behavior; an established discontinuity or stale reference is latched.
+    const bool revoked = e.clockDiscontinuityDetected || e.rebootSuspected ||
+        e.rolloverConsistentWithObservations || e.state == RidUtcEvidenceState::STALE ||
+        (locationUtcEvidenceEstablished && !e.usableForClockConsistency);
+    if (revoked && !locationUtcQuarantined)
+    {
+        // UTC changes do not reset boot-domain age history. Reusing the FC
+        // source generation here would let an old GPI erase known staleness.
+        if (locationUtcGeneration == UINT64_MAX) eventIdsExhausted = true;
+        else ++locationUtcGeneration;
+        locationUtcQuarantined = true;
+    }
+    if (locationUtcQuarantined && !revoked && e.usableForClockConsistency)
+        locationUtcQuarantined = false;
+    if (locationUtcQuarantined)
+    {
+        timeSyncValid = false;
+        state.locationTimestampValid = false;
+        state.timestampAccuracyValid = false;
+    }
+    // Recovery does not set these flags true or retime any captured event.
+    // Only a subsequent genuine GPI may consume a newly accepted UTC anchor.
+}
+
+void MavlinkAdapter::processGlobalPositionInt(const mavlink_message_t& msg, uint32_t nowMs)
+{
+    mavlink_global_position_int_t pos;
+    mavlink_msg_global_position_int_decode(&msg, &pos);
+    // Preserve the independent observer's raw latest-reception semantics.
+    utcEvidenceMonitor.observePosition(pos.time_boot_ms, nowMs, true);
+    refreshLocationUtcEvidence(nowMs);
+    locationApplicabilityInput.latestReceivedMs = nowMs;
+    // DroneState retains its documented last-transport-RX field. Eligibility,
+    // immutable evidence and the takeoff bridge use the original RX separately.
+    state.positionUpdatedMs = nowMs;
+    const uint32_t bootSeparation = pos.time_boot_ms >= locationSyncAnchor.bootMs
+        ? pos.time_boot_ms - locationSyncAnchor.bootMs : locationSyncAnchor.bootMs - pos.time_boot_ms;
+    const bool sameBootDomain = locationSyncAnchor.available && bootSeparation <= LOCATION_BOOT_SEPARATION_MS;
+    if (clockResetPending)
+    {
+        const auto e = utcEvidenceMonitor.snapshot(nowMs);
+        const uint32_t sinceAnchor = static_cast<uint32_t>(nowMs - e.referenceReceivedMs);
+        if (!clockResetAnchorSeen || !sameBootDomain || !timeSyncValid ||
+            !e.usableForClockConsistency || sinceAnchor > INT32_MAX ||
+            e.referenceBootMs != locationSyncAnchor.bootMs || e.referenceUtcUs != locationSyncAnchor.utcUs)
+        {
+            locationApplicabilityInput.reception = RidGpiReception::CLOCK_UNRESOLVED;
+            invalidateGpi(); return;
+        }
+        if (gpiEventSeen && pos.time_boot_ms == originalGpi.time_boot_ms)
+        {
+            // A recovered anchor cannot recapture the retired event under a
+            // new UTC/boot epoch. Wait for a genuinely different source event.
+            locationApplicabilityInput.reception = RidGpiReception::CLOCK_UNRESOLVED;
+            invalidateGpi(); return;
+        }
+        // Recovered observations establish a fresh raw counter domain, not
+        // proof that the boundary was rollover rather than reboot. Old GPI
+        // evidence cannot cross it or be backfilled from these new anchors.
+        clockResetPending = false; clockResetAnchorSeen = false; gpiEventSeen = false;
+    }
+    if (gpiEventSeen && pos.time_boot_ms == originalGpi.time_boot_ms)
+    {
+        const bool same = pos.lat == originalGpi.lat && pos.lon == originalGpi.lon &&
+            pos.alt == originalGpi.alt && pos.relative_alt == originalGpi.relative_alt &&
+            pos.vx == originalGpi.vx && pos.vy == originalGpi.vy && pos.vz == originalGpi.vz &&
+            pos.hdg == originalGpi.hdg;
+        gpiConflict = gpiConflict || !same;
+        locationApplicabilityInput.reception = gpiConflict ? RidGpiReception::CONFLICT : RidGpiReception::DUPLICATE;
+        // Never run the mapper-input/height/UTC producer again for this event.
+        // Expiry/conflict remains latched even if the original bytes return.
+        if (gpiConflict) invalidateGpi();
+        // Periodic updateFreshness still runs before advertising. No validity
+        // flag is set true here, so an already expired event cannot recover.
+        return;
+    }
+    if (timeSyncValid && locationSyncAnchor.available && bootSeparation > INT32_MAX)
+    {
+        // Diagnose a small forward modular step only to QUARANTINE it. Even
+        // consistent pre-boundary anchors cannot distinguish a wrap from a
+        // reboot near UINT32_MAX. Never use this unsigned value as a UTC delta.
+        const uint32_t modularStep = static_cast<uint32_t>(pos.time_boot_ms - locationSyncAnchor.bootMs);
+        if (pos.time_boot_ms < locationSyncAnchor.bootMs && modularStep <= LOCATION_BOOT_SEPARATION_MS)
+            requireClockRecovery(false);
+        else
+        {
+            gpiConflict = true;
+            invalidateGpi();
+        }
+        locationApplicabilityInput.reception = RidGpiReception::CLOCK_UNRESOLVED;
+        return;
+    }
+    if (gpiEventSeen && pos.time_boot_ms < originalGpi.time_boot_ms)
+    {
+        locationApplicabilityInput.reception = RidGpiReception::REORDERED;
+        gpiConflict = true; invalidateGpi(); return;
+    }
+    if (eventIdsExhausted || observationSequence == UINT64_MAX)
+    {
+        eventIdsExhausted = true;
+        locationApplicabilityInput.reception = RidGpiReception::ID_EXHAUSTED;
+        invalidateGpi(); return;
+    }
+    handleGlobalPositionInt(msg, nowMs); // Existing units, height and UTC equation.
+    originalGpi = pos; gpiEventSeen = true; gpiConflict = false; gpiExpired = false;
+    RidLocationApplicabilityInput captured;
+    captured.observed = true; captured.systemId = msg.sysid; captured.componentId = msg.compid;
+    captured.bootMs = pos.time_boot_ms; captured.receivedMs = captured.latestReceivedMs = nowMs;
+    captured.positionAccepted = state.positionValid; captured.utcValid = state.locationTimestampValid;
+    captured.utcUs = state.locationTimestampUtcUs; captured.anchor = locationSyncAnchor;
+    captured.anchor.valid = locationSyncAnchor.valid && timeSyncValid;
+    captured.observation = ++observationSequence; captured.sourceGeneration = sourceGeneration;
+    captured.reception = RidGpiReception::NEW_EVENT; captured.eventUsable = state.positionValid;
+    locationApplicabilityInput = captured;
 }
 
 
@@ -454,33 +685,16 @@ lastGlobalPositionRxMs = nowMs;
 // Convert that sample time to UTC using SYSTEM_TIME.
 // ==================================================
 
- if (timeSyncValid)
+// A new event must not inherit a previous event's UTC on arithmetic failure.
+// Zero is only an internal cleared value; the validity flag controls mapping.
+state.locationTimestampValid = false;
+state.locationTimestampUtcUs = 0;
+uint64_t sampleUtcUs = 0;
+if (timeSyncValid && locationUtcSample(unixMinusBootUs, pos.time_boot_ms, locationSyncAnchor.bootMs, sampleUtcUs))
 {
-    int64_t sampleUtcUs =
-        unixMinusBootUs +
-        static_cast<int64_t>(
-            pos.time_boot_ms
-        ) * 1000LL;
-
-    if (sampleUtcUs > 0)
-    {
-        state.locationTimestampUtcUs =
-            static_cast<uint64_t>(
-                sampleUtcUs
-            );
-
-        state.locationTimestampValid = true;
-
-        state.timeUpdatedMs = nowMs;
-    }
-    else
-    {
-        state.locationTimestampValid = false;
-    }
-}
-else
-{
-    state.locationTimestampValid = false;
+    state.locationTimestampUtcUs = sampleUtcUs;
+    state.locationTimestampValid = true;
+    state.timeUpdatedMs = nowMs;
 }
 
 }
@@ -542,10 +756,12 @@ void MavlinkAdapter::handleGpsRawInt(
 
         state.geodeticAltitudeUpdatedMs =
             nowMs;
+        geodeticAltitudeTimingValid = true;
     }
     else
     {
         state.geodeticAltitudeValid = false;
+        geodeticAltitudeTimingValid = false;
     }
     // ==================================================
 // GPS Accuracy / Uncertainty
@@ -685,6 +901,23 @@ void MavlinkAdapter::handleSystemTime(
         &sys
     );
 
+    // Observe the same selected-FC pair before deciding Location eligibility.
+    utcEvidenceMonitor.observeSystemTime(sys.time_unix_usec, sys.time_boot_ms, nowMs, true);
+    refreshLocationUtcEvidence(nowMs);
+
+    const bool anchorBoundary = locationSyncAnchor.available &&
+        (sys.time_boot_ms < locationSyncAnchor.bootMs ||
+         static_cast<uint32_t>(sys.time_boot_ms - locationSyncAnchor.bootMs) > INT32_MAX);
+    const uint32_t positionSeparation = sys.time_boot_ms >= originalGpi.time_boot_ms
+        ? sys.time_boot_ms - originalGpi.time_boot_ms : originalGpi.time_boot_ms - sys.time_boot_ms;
+    const bool firstAnchorBoundary = !locationSyncAnchor.available && gpiEventSeen && positionSeparation > INT32_MAX;
+    if (anchorBoundary || firstAnchorBoundary)
+    {
+        // Applies even before the first GPI. A late pre-wrap anchor is also
+        // ambiguous; the independent UTC observer must establish recovery.
+        requireClockRecovery(true);
+    }
+
 
     // ==================================================
     // Synchronize FC boot time with UTC
@@ -694,18 +927,10 @@ void MavlinkAdapter::handleSystemTime(
     //   time_boot_ms   = time since FC boot [ms]
     // ==================================================
 
-    if (sys.time_unix_usec != 0)
+    int64_t offsetUs = 0;
+    if (!locationUtcQuarantined && locationUtcOffset(sys.time_unix_usec, sys.time_boot_ms, offsetUs))
     {
-        int64_t bootTimeUs =
-            static_cast<int64_t>(
-                sys.time_boot_ms
-            ) * 1000LL;
-
-        unixMinusBootUs =
-            static_cast<int64_t>(
-                sys.time_unix_usec
-            ) - bootTimeUs;
-
+        unixMinusBootUs = offsetUs;
         timeSyncValid = true;
         timeSyncUpdatedMs = nowMs;
     }
@@ -714,12 +939,23 @@ void MavlinkAdapter::handleSystemTime(
         timeSyncValid = false;
     }
 
+    locationSyncAnchor.available = true;
+    locationSyncAnchor.valid = timeSyncValid;
+    locationSyncAnchor.systemId = msg.sysid;
+    locationSyncAnchor.componentId = msg.compid;
+    locationSyncAnchor.utcUs = sys.time_unix_usec;
+    locationSyncAnchor.bootMs = sys.time_boot_ms;
+    locationSyncAnchor.receivedMs = nowMs;
+
     state.timestampAccuracyS = 0.0f;
     state.timestampAccuracyValid = false;
 }
 
 void MavlinkAdapter::updateFreshness(uint32_t nowMs)
 {
+    utcEvidenceMonitor.update(nowMs);
+    refreshLocationUtcEvidence(nowMs);
+
     // Re-evaluate both status sources even when no messages arrive.
     updateOperationalStatus(nowMs);
 
@@ -738,7 +974,9 @@ void MavlinkAdapter::updateFreshness(uint32_t nowMs)
     // GLOBAL_POSITION_INT
     // ==================================================
 
-    const bool gpiRxFresh =
+    if (globalPositionReceived && static_cast<uint32_t>(nowMs - lastGlobalPositionRxMs) >= GPI_RX_TIMEOUT_MS)
+        gpiExpired = true;
+    const bool gpiRxFresh = !gpiExpired && !gpiConflict && !clockResetPending &&
         globalPositionReceived &&
         static_cast<uint32_t>(
             nowMs - lastGlobalPositionRxMs
@@ -746,16 +984,7 @@ void MavlinkAdapter::updateFreshness(uint32_t nowMs)
 
     if (!gpiRxFresh)
     {
-        state.positionValid = false;
-
-        state.horizontalSpeedValid = false;
-        state.trackDirectionValid = false;
-        state.verticalSpeedValid = false;
-
-        state.heightValid = false;
-
-        state.locationTimestampValid = false;
-        state.timestampAccuracyValid = false;
+        invalidateGpi();
     }
 
 

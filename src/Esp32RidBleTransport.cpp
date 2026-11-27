@@ -113,6 +113,11 @@ void Esp32RidBleTransport::enqueue(RidBleEventType type, int32_t status)
     if (xQueueSend(events, &event, 0) != pdTRUE) overflow.store(true);
 }
 
+uint32_t Esp32RidBleTransport::publicationNowMs() const
+{
+    return static_cast<uint32_t>(esp_timer_get_time()/1000);
+}
+
 bool Esp32RidBleTransport::poll(RidBleTransportEvent& event)
 {
     if (overflow.exchange(false))
@@ -120,7 +125,12 @@ bool Esp32RidBleTransport::poll(RidBleTransportEvent& event)
         event = {RidBleEventType::QUEUE_OVERFLOW, -1};
         return true;
     }
-    return events != nullptr && xQueueReceive(events, &event, 0) == pdTRUE;
+    if(events == nullptr || xQueueReceive(events, &event, 0) != pdTRUE)return false;
+    // Diagnostic-only receipt time: sampled immediately AFTER successful dequeue,
+    // in exactly the callback clock domain. Never replaces completedMs or nowMs.
+    event.processingMs=static_cast<uint32_t>(esp_timer_get_time()/1000);
+    event.processingTimeAvailable=true;
+    return true;
 }
 
 void Esp32RidBleTransport::gapCallback(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t* param)

@@ -44,6 +44,7 @@ def main():
                     str(ROOT / "src" / "RidLocationMapper.cpp"),
                     str(ROOT / "src" / "RidLocationEncoder.cpp"),
                     str(ROOT / "src" / "MavlinkAdapter.cpp"), str(obj),
+                    str(ROOT / "src" / "RidUtcEvidence.cpp"),
                     "-o", str(exe)], check=True, timeout=120)
 
     # A separate process makes a direction-normalization hang a bounded failure.

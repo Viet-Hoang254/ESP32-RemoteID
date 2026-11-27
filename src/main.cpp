@@ -1,11 +1,29 @@
 #include <Arduino.h>
+#include <math.h>
 #include <ardupilotmega/mavlink.h>
 #include "DroneState.h"
 #include "MavlinkAdapter.h"
+#include "RidTakeoffMavlink.h"
+#include "RidSystemPreparation.h"
+#include "RidSystemLocationPairing.h"
+#include "RidSystemConfig.h"
+#include "RidBleTimingExclusionReport.h"
 #include "RidLocationMapper.h"
 #include "RidLocationEncoder.h"
 #include "RidBasicIdConfig.h"
 #include "RidBasicIdEncoder.h"
+#include "RidTransportDiagnostics.h"
+#include "RidSystemTimeEvidenceDiagnostics.h"
+#if RID_TRANSPORT_DIAGNOSTIC
+#include <esp_timer.h>
+#endif
+
+// Temporary A/B experiment. OFF leaves the framework's 256-byte RX request untouched.
+#ifndef RID_UART_RX_BUFFER_4096_EXPERIMENT
+#define RID_UART_RX_BUFFER_4096_EXPERIMENT 0
+#endif
+static_assert(RID_UART_RX_BUFFER_4096_EXPERIMENT == 0 || RID_UART_RX_BUFFER_4096_EXPERIMENT == 1,
+              "UART RX experiment flag must be 0 or 1");
 
 // BLE 4 legacy advertising; independent of TIMING_ONLY and packet diagnostics.
 #ifndef RID_BLE_LEGACY_ENABLED
@@ -14,6 +32,9 @@
 #if RID_BLE_LEGACY_ENABLED
 #include "Esp32RidBleTransport.h"
 #include "RidOperatorIdConfig.h"
+#if RID_LOCATION_L4_DIAGNOSTIC
+#include "RidLocationL4Diagnostics.h"
+#endif
 #endif
 
 // Verbose capture is opt-in so the UART/parser loop stays responsive.
@@ -23,6 +44,10 @@
 #ifndef RID_BLE_PACKET_DIAGNOSTIC
 #define RID_BLE_PACKET_DIAGNOSTIC 0
 #endif
+#ifndef RID_BLE_TIMING_DIAGNOSTIC
+#define RID_BLE_TIMING_DIAGNOSTIC 1
+#endif
+static_assert(RID_BLE_TIMING_DIAGNOSTIC==0 || RID_BLE_TIMING_DIAGNOSTIC==1,"BLE timing print flag must be 0 or 1");
 #ifndef RID_MAVLINK_VERBOSE_DIAGNOSTIC
 #define RID_MAVLINK_VERBOSE_DIAGNOSTIC 0
 #endif
@@ -37,6 +62,17 @@
 #define RID_BASIC_ID_PACKET_DIAGNOSTIC 0
 #endif
 
+// Optional, rate-limited observation only; tracker updates are unconditional.
+#ifndef RID_TAKEOFF_DIAGNOSTIC
+#define RID_TAKEOFF_DIAGNOSTIC 1
+#endif
+
+// Diagnostic printing never enables transport; safe policies are in RidSystemConfig.h.
+#ifndef RID_SYSTEM_DIAGNOSTIC 
+#define RID_SYSTEM_DIAGNOSTIC 1
+#endif
+static_assert(RID_SYSTEM_DIAGNOSTIC == 0 || RID_SYSTEM_DIAGNOSTIC == 1, "System diagnostic flag must be 0 or 1");
+
 
 HardwareSerial FCSerial(2);
 
@@ -49,6 +85,7 @@ mavlink_status_t status;
 
 DroneStateV1 droneState;
 MavlinkAdapter mavlinkAdapter(droneState);
+RidTakeoffSnapshot ridTakeoffSnapshot;
 RidLocationMapper ridLocationMapper;
 RidLocationEncoder ridLocationEncoder;
 
@@ -69,18 +106,476 @@ uint32_t lastReport = 0;
 namespace
 {
 
+#if RID_SYSTEM_TIME_EVIDENCE_DIAGNOSTIC
+RidSystemTimeEvidenceDiagnostics ridSystemTimeEvidence;
+void drainSystemTimeEvidence()
+{
+    const uint32_t now=millis();
+    if(ridSystemTimeEvidence.reportDue(now))
+        ridSystemTimeEvidence.queueReport(now,mavlinkAdapter.utcEvidence(now));
+    size_t length=0;
+    const char* line=ridSystemTimeEvidence.reportLine(length);
+    if(line && Serial.availableForWrite()>=static_cast<int>(length) &&
+       Serial.write(reinterpret_cast<const uint8_t*>(line),length)==length)
+        ridSystemTimeEvidence.consumeReportLine();
+}
+#endif
+
+#if RID_TRANSPORT_DIAGNOSTIC
+RidTransportDiagnostics ridTransportDiagnostics;
+void drainTransportDiagnostics()
+{
+    ridTransportDiagnostics.queueReport(millis());
+    size_t length=0;
+    const char* line=ridTransportDiagnostics.reportLine(length);
+    if(line && Serial.availableForWrite()>=static_cast<int>(length) &&
+       Serial.write(reinterpret_cast<const uint8_t*>(line),length)==length)
+        ridTransportDiagnostics.consumeReportLine();
+}
+#endif
+
+#if RID_BLE_LEGACY_ENABLED
+Esp32RidBleTransport ridBleTransport; // Owns the clock borrowed by Pairing below.
+#endif
+RidSystemPreparation ridSystemPreparation(RidSystemConfig::preparationPolicy());
+#if RID_BLE_LEGACY_ENABLED
+RidSystemLocationPairing ridSystemLocationPairing(ridSystemPreparation.timestampPolicy(),&ridBleTransport);
+#else
+RidSystemLocationPairing ridSystemLocationPairing(ridSystemPreparation.timestampPolicy());
+#endif
+RidSystemBleProvider ridSystemBleProvider(ridSystemLocationPairing,RidSystemConfig::transmissionPolicy());
+#if RID_BLE_LEGACY_ENABLED && RID_SYSTEM_DIAGNOSTIC
+void printSystemBleSelectionDiagnostic(const char* stage);
+#endif
+#if RID_LOCATION_L4_DIAGNOSTIC && RID_BLE_LEGACY_ENABLED
+RidLocationL4Diagnostics ridLocationL4;
+void drainLocationL4()
+{
+    if (!ridLocationL4.reporting()) return;
+    const int room = Serial.availableForWrite();
+    if (room < 96) return;
+    char chunk[128];
+    const size_t capacity = static_cast<size_t>(room) < sizeof(chunk) ? static_cast<size_t>(room) : sizeof(chunk);
+    if (ridLocationL4.nextReportChunk(chunk,capacity)) Serial.write(reinterpret_cast<const uint8_t*>(chunk),strlen(chunk));
+}
+#endif
+uint32_t lastSystemDiagnosticMs = 0;
+constexpr uint32_t SYSTEM_DIAGNOSTIC_PERIOD_MS = 5000;
+
+const char* systemGateReasonName(RidSystemTimestampRejection reason)
+{
+#define RID_SYSTEM_REASON(name) case RidSystemTimestampRejection::name: return #name
+    switch (reason)
+    {
+        RID_SYSTEM_REASON(NONE); RID_SYSTEM_REASON(INVALID_POLICY);
+        RID_SYSTEM_REASON(MONOTONIC_TIME_AMBIGUOUS); RID_SYSTEM_REASON(NO_SYSTEM_TIME);
+        RID_SYSTEM_REASON(UTC_UNAVAILABLE); RID_SYSTEM_REASON(UTC_NOT_CONSISTENT);
+        RID_SYSTEM_REASON(UTC_AMBIGUOUS); RID_SYSTEM_REASON(UTC_STALE);
+        RID_SYSTEM_REASON(SYSTEM_RECEPTION_INVALID); RID_SYSTEM_REASON(SYSTEM_RECEPTION_FUTURE);
+        RID_SYSTEM_REASON(CLOCK_DISCONTINUITY); RID_SYSTEM_REASON(FC_REBOOT_AMBIGUOUS);
+        RID_SYSTEM_REASON(FC_ROLLOVER_AMBIGUOUS); RID_SYSTEM_REASON(INVALID_EVIDENCE);
+        RID_SYSTEM_REASON(UTC_REFERENCE_OUT_OF_RANGE); RID_SYSTEM_REASON(UTC_EVIDENCE_REORDERED);
+        RID_SYSTEM_REASON(NO_GPI); RID_SYSTEM_REASON(GPI_NOT_ACCEPTED);
+        RID_SYSTEM_REASON(GPI_EVENT_MISMATCH); RID_SYSTEM_REASON(GPI_RECEPTION_INVALID);
+        RID_SYSTEM_REASON(GPI_RECEPTION_FUTURE); RID_SYSTEM_REASON(GPI_STALE);
+        RID_SYSTEM_REASON(CACHED_GPI_STALE); RID_SYSTEM_REASON(GPI_REORDERED);
+        RID_SYSTEM_REASON(GPI_BEFORE_CLOCK_RECOVERY); RID_SYSTEM_REASON(BOOT_SEPARATION_EXCEEDED);
+        RID_SYSTEM_REASON(SAMPLE_FUTURE); RID_SYSTEM_REASON(BOOT_RECEPTION_MISMATCH);
+        RID_SYSTEM_REASON(SAMPLE_STALE); RID_SYSTEM_REASON(UTC_ARITHMETIC_OVERFLOW);
+        RID_SYSTEM_REASON(TIMESTAMP_OUT_OF_RANGE); RID_SYSTEM_REASON(SOURCE_QUALITY_UNVERIFIED);
+        RID_SYSTEM_REASON(APPLICABILITY_EVENT_MISMATCH); RID_SYSTEM_REASON(APPLICABILITY_EVIDENCE_CHANGED);
+        RID_SYSTEM_REASON(APPLICABILITY_UTC_MISMATCH);
+    }
+#undef RID_SYSTEM_REASON
+    return "UNKNOWN";
+}
+
+const char* systemEvidenceName(RidUtcEvidenceState state)
+{
+    switch (state)
+    {
+        case RidUtcEvidenceState::UNAVAILABLE: return "UNAVAILABLE";
+        case RidUtcEvidenceState::OBSERVED: return "OBSERVED";
+        case RidUtcEvidenceState::CONSISTENT: return "CONSISTENT";
+        case RidUtcEvidenceState::AMBIGUOUS: return "AMBIGUOUS";
+        case RidUtcEvidenceState::STALE: return "STALE";
+    }
+    return "UNKNOWN";
+}
+
+const char* systemPreparationBlockName(RidSystemPreparationBlock block)
+{
+    switch (block)
+    {
+        case RidSystemPreparationBlock::NO_LOCKED_TAKEOFF: return "NO_LOCKED_TAKEOFF";
+        case RidSystemPreparationBlock::TAKEOFF_POSITION_INVALID: return "TAKEOFF_POSITION_INVALID";
+        case RidSystemPreparationBlock::TIMESTAMP_GATE: return "TIMESTAMP_GATE";
+        case RidSystemPreparationBlock::MAPPER_INVALID: return "MAPPER_INVALID";
+        case RidSystemPreparationBlock::ENCODER_REJECTED: return "ENCODER_REJECTED";
+        case RidSystemPreparationBlock::NONE: return "NONE";
+    }
+    return "UNKNOWN";
+}
+
+#if RID_SYSTEM_DIAGNOSTIC
+void printSystemTimingDiagnostic(const RidSystemTimestampGateResult& result)
+{
+    const auto& t = result.timing;
+    struct TimingField { bool available; int64_t value; };
+    const TimingField fields[] = {
+        {t.systemTimeAvailable, t.systemBootMs},
+        {t.systemReceptionTimeAvailable, t.systemReceivedMs},
+        {t.systemReceptionAgeAvailable, t.systemReceptionAgeMs},
+        {t.gpiTimeAvailable, t.gpiBootMs},
+        {t.gpiReceptionTimeAvailable, t.gpiReceivedMs},
+        {t.originalGpiAvailable, t.firstGpiReceivedMs},
+        {t.gpiReceptionAgeAvailable, t.gpiReceptionAgeMs},
+        {t.originalGpiAvailable, t.originalGpiAgeMs},
+        {t.lagAvailable, t.bootDeltaMs},
+        {t.lagAvailable, t.receptionDeltaMs},
+        {t.lagAvailable, t.inferredLagMs},
+        {t.sampleAgeEstimateAvailable, t.sampleAgeEstimateMs},
+        {t.policyAgeAvailable, t.policyAgeMs}
+    };
+    char values[sizeof(fields) / sizeof(fields[0])][24];
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
+    {
+        if (fields[i].available)
+            snprintf(values[i], sizeof(values[i]), "%lld", static_cast<long long>(fields[i].value));
+        else
+            snprintf(values[i], sizeof(values[i]), "NA");
+    }
+    Serial.printf("[RID SYSTEM TIMING] now_ms=%lu sys_boot_ms=%s sys_rx_ms=%s sys_rx_age_ms=%s "
+        "gpi_boot_ms=%s gpi_rx_ms=%s first_gpi_rx_ms=%s gpi_rx_age_ms=%s original_gpi_age_ms=%s "
+        "boot_delta_ms=%s reception_delta_ms=%s inferred_lag_ms=%s sample_age_est_ms=%s "
+        "policy_age_ms=%s allowed_lag_min_ms=%ld allowed_lag_max_ms=%lu labNegativeLagUsed=%s reason=%s\n",
+        static_cast<unsigned long>(t.nowMs), values[0], values[1], values[2], values[3],
+        values[4], values[5], values[6], values[7], values[8], values[9], values[10], values[11],
+        values[12], static_cast<long>(t.allowedLagMinMs), static_cast<unsigned long>(t.allowedLagMaxMs),
+        t.laboratoryNegativeLagUsed ? "YES" : "NO",
+        systemGateReasonName(result.rejection));
+}
+void printSystemPairingUtcFailure(const RidSystemPairingUtcFailure& f)
+{
+    if (!f.available)
+    {
+        Serial.println("[RID SYSTEM PAIR UTC] scope=LAST_FAILED_CAPTURE available=NO count=0 stage=NA reason=NA");
+        return;
+    }
+    char delta[24] = "NA", offsetDelta[24] = "NA";
+    if (f.utcDeltaAvailable) snprintf(delta, sizeof(delta), "%lld", static_cast<long long>(f.utcDeltaUs));
+    if (f.offsetDeltaAvailable) snprintf(offsetDelta, sizeof(offsetDelta), "%lld", static_cast<long long>(f.offsetDeltaUs));
+    Serial.printf("[RID SYSTEM PAIR UTC] scope=LAST_FAILED_CAPTURE available=YES count=%llu count_saturated=%s "
+        "capture_ms=%lu selection=%llu handle=NA stage=CAPTURE reason=%s "
+        "loc_utc_valid=%s loc_utc_us=%llu sys_utc_valid=%s sys_utc_us=%llu delta_us=%s offset_delta_us=%s "
+        "anchors_identical=%s gpi_timing_match=%s\n",
+        static_cast<unsigned long long>(f.count), f.countSaturated ? "YES" : "NO",
+        static_cast<unsigned long>(f.capturedMs), static_cast<unsigned long long>(f.selection),
+        RidSystemLocationPairing::reasonName(f.reason), f.locationUtcValid ? "YES" : "NO",
+        static_cast<unsigned long long>(f.locationUtcUs), f.systemUtcValid ? "YES" : "NO",
+        static_cast<unsigned long long>(f.systemUtcUs), delta, offsetDelta,
+        !f.anchorsIdenticalAvailable ? "NA" : (f.anchorsIdentical ? "YES" : "NO"),
+        !f.gpiTimingMatchAvailable ? "NA" : (f.gpiTimingMatches ? "YES" : "NO"));
+    struct Field { bool available; uint64_t value; };
+    const Field fields[] = {
+        {f.locationEvent.valid, f.locationEvent.systemId},
+        {f.locationEvent.valid, f.locationEvent.componentId},
+        {f.locationEvent.valid, f.locationEvent.observation},
+        {f.locationEvent.valid, f.locationEvent.clockGeneration},
+        {f.locationEvent.valid, f.locationEvent.lifecycleGeneration},
+        {f.locationEvent.valid, f.locationEvent.bootMs},
+        {f.locationEvent.valid, f.locationEvent.firstReceivedMs},
+        {f.locationEvent.valid, f.locationLatestReceivedMs},
+        {f.systemGpiBootAvailable, f.systemGpiBootMs},
+        {f.systemGpiReceptionAvailable, f.systemGpiReceivedMs},
+        {f.systemFirstReceptionAvailable, f.systemFirstReceivedMs},
+        {f.locationAnchor.available, f.locationAnchor.utcUs},
+        {f.locationAnchor.available, f.locationAnchor.bootMs},
+        {f.locationAnchor.available, f.locationAnchor.receivedMs},
+        {f.systemAnchor.available, f.systemAnchor.utcUs},
+        {f.systemAnchor.available, f.systemAnchor.bootMs},
+        {f.systemAnchor.available, f.systemAnchor.receivedMs}
+    };
+    char values[sizeof(fields) / sizeof(fields[0])][24];
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
+    {
+        if (fields[i].available)
+            snprintf(values[i], sizeof(values[i]), "%llu", static_cast<unsigned long long>(fields[i].value));
+        else
+            snprintf(values[i], sizeof(values[i]), "NA");
+    }
+    Serial.printf("[RID SYSTEM PAIR UTC] part=EVENT count=%llu src=%s/%s observation=%s clock_gen=%s lifecycle_gen=%s "
+        "gpi_boot_ms=%s first_gpi_rx_ms=%s latest_gpi_rx_ms=%s "
+        "sys_gpi_boot_ms=%s sys_gpi_rx_ms=%s sys_first_gpi_rx_ms=%s\n",
+        static_cast<unsigned long long>(f.count), values[0], values[1], values[2], values[3], values[4],
+        values[5], values[6], values[7], values[8], values[9], values[10]);
+    Serial.printf("[RID SYSTEM PAIR UTC] part=ANCHORS count=%llu "
+        "loc_available=%s loc_valid=%s loc_utc_us=%s loc_boot_ms=%s loc_rx_ms=%s "
+        "sys_available=%s sys_valid=%s sys_utc_us=%s sys_boot_ms=%s sys_rx_ms=%s\n",
+        static_cast<unsigned long long>(f.count), f.locationAnchor.available ? "YES" : "NO",
+        f.locationAnchor.valid ? "YES" : "NO", values[11], values[12], values[13],
+        f.systemAnchor.available ? "YES" : "NO", f.systemAnchor.valid ? "YES" : "NO",
+        values[14], values[15], values[16]);
+}
+#endif
+
+#if RID_SYSTEM_DIAGNOSTIC
+void printSystemAckFailure(const RidSystemPairingAckFailure& f)
+{
+    if(!f.available){Serial.println("[RID SYSTEM PAIR ACK] scope=LAST_FAILURE available=NO count=0");return;}
+    const struct {bool available;uint32_t value;} fields[]={
+        {f.requestAvailable,f.requestedMs},{f.callbackTimeValid,f.completedMs},
+        {f.requestDeltaAvailable,f.completionMinusRequestMs},{f.evaluationDeltaAvailable,f.evaluationMinusCompletionMs}};
+    char values[4][12];char signedValues[2][24];
+    for(size_t i=0;i<4;++i)
+    {
+        if(fields[i].available)snprintf(values[i],sizeof(values[i]),"%lu",static_cast<unsigned long>(fields[i].value));
+        else snprintf(values[i],sizeof(values[i]),"NA");
+    }
+    for(size_t i=0;i<2;++i)
+    {
+        const auto& d=fields[i+2];
+        const int64_t signedMs=d.value<=INT32_MAX?static_cast<int64_t>(d.value):static_cast<int64_t>(d.value)-(INT64_C(1)<<32);
+        if(d.available)snprintf(signedValues[i],sizeof(signedValues[i]),"%lld",static_cast<long long>(signedMs));
+        else snprintf(signedValues[i],sizeof(signedValues[i]),"NA");
+    }
+    Serial.printf("[RID SYSTEM PAIR ACK] scope=LAST_FAILURE available=YES count=%llu saturated=%s handle=%llu selection=%llu "
+        "branch=%s checks=0x%02X starting=%s committed=%s callback=%s timeValid=%s request_ms=%s completed_ms=%s "
+        "evaluation_ms=%lu snapshot_ms=%lu processingClock=%s completion_minus_request_mod_ms=%s evaluation_minus_completion_mod_ms=%s "
+        "request_signed_ms=%s evaluation_signed_ms=%s\n",
+        static_cast<unsigned long long>(f.count),f.countSaturated?"YES":"NO",static_cast<unsigned long long>(f.handle),
+        static_cast<unsigned long long>(f.selection),RidSystemLocationPairing::ackBranchName(f.branch),
+        static_cast<unsigned>(f.failedChecks),f.starting?"YES":"NO",f.committed?"YES":"NO",f.callbackAvailable?"YES":"NO",
+        f.callbackTimeValid?"YES":"NO",values[0],values[1],static_cast<unsigned long>(f.evaluatedMs),
+        static_cast<unsigned long>(f.snapshotMs),f.processingClockUsed?"TRANSPORT":"CALLER",
+        values[2],values[3],signedValues[0],signedValues[1]);
+    Serial.printf("[RID SYSTEM PAIR ACK] part=EVENT count=%llu event_valid=%s src=%u/%u observation=%llu "
+        "clock_gen=%llu lifecycle_gen=%llu gpi_boot_ms=%lu first_gpi_rx_ms=%lu\n",
+        static_cast<unsigned long long>(f.count),f.event.valid?"YES":"NO",f.event.systemId,f.event.componentId,
+        static_cast<unsigned long long>(f.event.observation),static_cast<unsigned long long>(f.event.clockGeneration),
+        static_cast<unsigned long long>(f.event.lifecycleGeneration),static_cast<unsigned long>(f.event.bootMs),
+        static_cast<unsigned long>(f.event.firstReceivedMs));
+}
+#endif
+
+void printSystemDiagnostic(const RidSystemPreparationResult& r)
+{
+    const char* takeoff = r.takeoffState == RidTakeoffSnapshotState::LOCKED ? "LOCKED" :
+        (r.takeoffState == RidTakeoffSnapshotState::GROUND_CANDIDATE ? "GROUND_CANDIDATE" : "EMPTY");
+    char boot[12] = "NA", rx[12] = "NA", age[12] = "NA", utc[24] = "NA";
+    if (r.gpiObserved) snprintf(boot, sizeof(boot), "%lu", static_cast<unsigned long>(r.gpiBootMs));
+    if (r.gpiObserved && r.gpiReceptionTimeValid)
+        snprintf(rx, sizeof(rx), "%lu", static_cast<unsigned long>(r.gpiReceivedMs));
+    if (r.gpiReceptionAgeAvailable)
+        snprintf(age, sizeof(age), "%lu", static_cast<unsigned long>(r.gpiReceptionAgeMs));
+    if (r.gate.timestampValid)
+        snprintf(utc, sizeof(utc), "%llu", static_cast<unsigned long long>(r.gate.timestampUtcUs));
+    Serial.printf("[RID SYSTEM] takeoff=%s pos=%s hae=%s evidence=%s sourceQuality=%s policy=%s gate=%s reason=%s labUsed=%s utcVerified=%s\n",
+        takeoff, r.takeoffPositionValid ? "YES" : "NO", r.takeoffAltitudeValid ? "YES" : "NO",
+        systemEvidenceName(r.gate.evidenceState),
+        r.gate.sourceQuality == RidUtcSourceQuality::UNVERIFIED ? "UNVERIFIED" : "UNSUPPORTED",
+        r.gate.qualityPolicy == RidSystemUtcQualityPolicy::EXPLICIT_LAB ? "EXPLICIT_LAB" : "STRICT",
+        r.gate.timestampValid ? "PASS" : "BLOCK", systemGateReasonName(r.gate.rejection),
+        r.gate.laboratoryPolicyUsed ? "YES" : "NO", r.gate.utcSourceExternallyVerified ? "YES" : "NO");
+    Serial.printf("[RID SYSTEM EVENT] now_ms=%lu gpi_boot_ms=%s gpi_rx_ms=%s gpi_rx_age_ms=%s applicability_utc_us=%s scope=LATEST_PREPARATION\n",
+        static_cast<unsigned long>(r.evaluatedMs), boot, rx, age, utc);
+#if RID_SYSTEM_DIAGNOSTIC
+    printSystemTimingDiagnostic(r.gate);
+#endif
+    Serial.printf("[RID SYSTEM PIPELINE] block=%s mapper=%s pos=%s hae=%s timestamp=%s encoder=%s len=%u\n",
+        systemPreparationBlockName(r.block), r.mapperAttempted ? "ATTEMPTED" : "SKIPPED",
+        !r.mapperAttempted ? "NA" : (r.mappedPositionValid ? "YES" : "NO"),
+        !r.mapperAttempted ? "NA" : (r.mappedAltitudeValid ? "YES" : "NO"),
+        !r.mapperAttempted ? "NA" : (r.mappedTimestampValid ? "YES" : "NO"),
+        !r.encoderAttempted ? "SKIPPED" : (r.encoderSuccess ? "SUCCESS" : "FAILED"),
+        static_cast<unsigned int>(r.packetLength));
+    const auto& pairing = ridSystemLocationPairing.diagnostics();
+    Serial.printf("[RID SYSTEM PAIR] handle=%llu valid=%s committed=%s eligible=%s reason=%s "
+        "replacements=%llu pairingGrantsTx=NO\n",
+        static_cast<unsigned long long>(pairing.handle), pairing.candidateValid ? "YES" : "NO",
+        pairing.locationCommitted ? "YES" : "NO", pairing.eligible ? "YES" : "NO",
+        RidSystemLocationPairing::reasonName(pairing.reason),
+        static_cast<unsigned long long>(ridSystemLocationPairing.replacements()));
+#if RID_SYSTEM_DIAGNOSTIC
+    printSystemPairingUtcFailure(ridSystemLocationPairing.lastUtcFailure());
+    printSystemAckFailure(ridSystemLocationPairing.lastAckFailure());
+#endif
+    const auto& tx=ridSystemBleProvider.diagnostics();
+    Serial.printf("[RID SYSTEM TX] stage=%s mode=%s labOptIn=%s prepared=%s frozen=%s paired=%s committed=%s selectedEligible=%s authorized=%s labUsed=%s handle=%llu selection=%llu reason=%s "
+        "utcVerified=%s BUR0030=OPEN\n",RID_BLE_LEGACY_ENABLED?"SCHEDULER_ATTACHED":"BLE_DISABLED",
+        RidSystemBleProvider::modeName(tx.mode),tx.labOptIn?"YES":"NO",tx.preparationEligible?"YES":"NO",
+        tx.frozenAvailable?"YES":"NO",tx.pairingEligible?"YES":"NO",tx.locationCommitted?"YES":"NO",
+        tx.pairingEligible?"YES":"NO",tx.transmissionAuthorized?"YES":"NO",tx.laboratoryAuthorizationUsed?"YES":"NO",
+        static_cast<unsigned long long>(tx.handle),static_cast<unsigned long long>(tx.selection),RidSystemBleProvider::reasonName(tx.reason),
+        tx.utcSourceExternallyVerified?"YES":"NO");
+#if RID_BLE_LEGACY_ENABLED && RID_SYSTEM_DIAGNOSTIC
+    printSystemBleSelectionDiagnostic("SNAPSHOT");
+#endif
+    if (r.prepared && r.packetLength == RidSystemEncoder::MESSAGE_SIZE)
+    {
+        Serial.println("SYSTEM LATEST PREPARATION — NOT A TRANSMISSION RECORD");
+        constexpr char SYSTEM_HEX_DIGITS[] = "0123456789ABCDEF";
+        char line[3 * RidSystemEncoder::MESSAGE_SIZE];
+        for (size_t i = 0; i < RidSystemEncoder::MESSAGE_SIZE; ++i)
+        {
+            line[3 * i] = SYSTEM_HEX_DIGITS[r.packet[i] >> 4];
+            line[3 * i + 1] = SYSTEM_HEX_DIGITS[r.packet[i] & 15];
+            line[3 * i + 2] = i + 1 == RidSystemEncoder::MESSAGE_SIZE ? '\0' : ' ';
+        }
+        Serial.println(line);
+    }
+}
+
+#if RID_TAKEOFF_DIAGNOSTIC
+uint32_t lastTakeoffDiagnosticMs = 0;
+
+void printTakeoffPositionDiagnostic(const char* label, double latitude, double longitude,
+                                   float altitudeHAE, bool positionValid, bool altitudeValid,
+                                   const char* lockedSuffix = "")
+{
+    char latitudeText[16] = "NA", longitudeText[16] = "NA", altitudeText[48] = "NA";
+    positionValid = positionValid && isfinite(latitude) && isfinite(longitude) &&
+        latitude >= -90.0 && latitude <= 90.0 && longitude >= -180.0 && longitude <= 180.0;
+    altitudeValid = altitudeValid && isfinite(altitudeHAE);
+    if (positionValid)
+    {
+        snprintf(latitudeText, sizeof(latitudeText), "%.7f", latitude);
+        snprintf(longitudeText, sizeof(longitudeText), "%.7f", longitude);
+    }
+    if (altitudeValid)
+        snprintf(altitudeText, sizeof(altitudeText), "%.2f", static_cast<double>(altitudeHAE));
+    Serial.printf("[%s] lat=%s lon=%s hae_m=%s positionValid=%s altitudeValid=%s%s\n",
+        label, latitudeText, longitudeText, altitudeText,
+        positionValid ? "YES" : "NO", altitudeValid ? "YES" : "NO", lockedSuffix);
+}
+
+void printTakeoffDiagnostic(uint32_t nowMs)
+{
+    const auto timing = mavlinkAdapter.takeoffTimingValidity();
+    const auto lifecycle = mavlinkAdapter.takeoffLifecycle(nowMs);
+    const auto& position = ridTakeoffSnapshot.isLocked() ?
+        ridTakeoffSnapshot.takeoffPosition() : ridTakeoffSnapshot.groundCandidate();
+    char positionAge[12] = "NA", altitudeAge[12] = "NA";
+    if (timing.positionUpdatedMsValid)
+        snprintf(positionAge, sizeof(positionAge), "%lu", static_cast<unsigned long>(nowMs - droneState.positionUpdatedMs));
+    if (timing.geodeticAltitudeUpdatedMsValid)
+        snprintf(altitudeAge, sizeof(altitudeAge), "%lu", static_cast<unsigned long>(nowMs - droneState.geodeticAltitudeUpdatedMs));
+    const char* state = ridTakeoffSnapshot.isLocked() ? "LOCKED" :
+        (ridTakeoffSnapshot.hasGroundCandidate() ? "GROUND_CANDIDATE" : "EMPTY");
+    const char* operational = !lifecycle.operationalStatusValid ? "UNKNOWN" :
+        (lifecycle.operationalStatus == RidOperationalStatus::GROUND ? "GROUND" :
+         (lifecycle.operationalStatus == RidOperationalStatus::AIRBORNE ? "AIRBORNE" : "EMERGENCY"));
+    Serial.printf("[RID TAKEOFF] state=%s candidate=%s locked=%s pos=%s hae=%s pos_rx_age_ms=%s hae_rx_age_ms=%s status=%s armed=%s resetPending=%s\n",
+        state, ridTakeoffSnapshot.hasGroundCandidate() ? "YES" : "NO",
+        ridTakeoffSnapshot.isLocked() ? "YES" : "NO", position.positionValid ? "YES" : "NO",
+        position.altitudeValid ? "YES" : "NO", positionAge, altitudeAge, operational,
+        !lifecycle.armedValid ? "UNKNOWN" : (lifecycle.armed ? "ARMED" : "DISARMED"),
+        ridTakeoffSnapshot.isResetPending() ? "YES" : "NO");
+
+    printTakeoffPositionDiagnostic("CURRENT DRONE", droneState.latitudeDeg, droneState.longitudeDeg,
+        droneState.geodeticAltitudeM, droneState.positionValid, droneState.geodeticAltitudeValid);
+    const auto& takeoff = ridTakeoffSnapshot.takeoffPosition();
+    const bool locked = ridTakeoffSnapshot.isLocked();
+    printTakeoffPositionDiagnostic("LOCKED TAKEOFF SNAPSHOT", takeoff.latitudeDeg, takeoff.longitudeDeg,
+        takeoff.altitudeHAEM, locked && takeoff.positionValid, locked && takeoff.altitudeValid,
+        locked ? " locked=YES" : " locked=NO");
+}
+#endif
+
 #if RID_BLE_LEGACY_ENABLED
 void reportRidBle(const RidBleDiagnostic& diagnostic);
-Esp32RidBleTransport ridBleTransport;
 RidLocationAgeMonitor ridLocationAgeMonitor;
 RidBleBroadcaster ridBleBroadcaster(ridBleTransport, RidBasicIdConfig::identity(),
     RidOperatorIdConfig::TYPE, RidOperatorIdConfig::VALUE, reportRidBle);
+#if RID_SYSTEM_DIAGNOSTIC
+void printSystemBleSelectionDiagnostic(const char* stage)
+{
+    const auto* c=ridBleBroadcaster.selectedSystemForDiagnostics();
+    const auto& e=ridBleBroadcaster.systemEvaluation();
+    const auto d=ridBleBroadcaster.diagnostics(ridBleTransport.publicationNowMs());
+    Serial.printf("[RID SYSTEM SELECTED] scope=LAST_SCHEDULER_CHECK stage=%s phase=%s available=%s revoked=%s mode=%s authorized=%s reason=%s\n",
+        stage,ridBleBroadcaster.systemStateForDiagnostics(),c?"YES":"NO",d.systemRevoked?"YES":"NO",
+        RidSystemBleProvider::modeName(e.mode),e.transmissionAuthorized&&!d.systemRevoked?"YES":"NO",
+        RidSystemBleProvider::reasonName(e.reason));
+    if(!c)return;
+    Serial.printf("[RID SYSTEM FROZEN] stage=%s handle=%llu selection=%llu src=%u/%u observation=%llu source_gen=%llu "
+        "clock_gen=%llu lifecycle_gen=%llu first_rx_ms=%lu applicability_utc_us=%llu counter=%u len=%u utcVerified=NO BUR0030=OPEN\n",
+        stage,static_cast<unsigned long long>(c->handle),static_cast<unsigned long long>(c->selection),c->event.systemId,c->event.componentId,
+        static_cast<unsigned long long>(c->event.observation),static_cast<unsigned long long>(c->sourceGeneration),
+        static_cast<unsigned long long>(c->event.clockGeneration),static_cast<unsigned long long>(c->event.lifecycleGeneration),
+        static_cast<unsigned long>(c->event.firstReceivedMs),static_cast<unsigned long long>(c->applicabilityUtcUs),
+        static_cast<unsigned>(d.counter),static_cast<unsigned>(d.payloadLength));
+    char line[3*25];constexpr char SYSTEM_HEX[]="0123456789ABCDEF";
+    for(size_t i=0;i<25;++i){line[3*i]=SYSTEM_HEX[c->systemPacket[i]>>4];line[3*i+1]=SYSTEM_HEX[c->systemPacket[i]&15];line[3*i+2]=i==24?'\0':' ';}
+    Serial.printf("[RID SYSTEM FROZEN25] %s\n",line);
+}
+#endif
 uint32_t lastRidBleSummaryMs = 0;
 bool ridBleInitReported = false;
 int32_t ridBleInitStatus = 0;
+uint64_t lastRidBleShortGapPrinted=0;
+RidBleTimingExclusionReport ridBleExclusionReport;
+
+void queueRidBleExclusions()
+{
+    const uint32_t nowMs=ridBleTransport.publicationNowMs();
+    RidBlePublicationStats rows[4];
+    for(size_t i=0;i<4;++i)rows[i]=ridBleBroadcaster.publicationStats(static_cast<RidBleMessageType>(i));
+    ridBleExclusionReport.begin(rows,ridBleBroadcaster.lastTimingExclusion(),nowMs);
+}
+void drainRidBleExclusions()
+{
+    size_t length=0;const char* line=ridBleExclusionReport.nextLine(length);
+    if(!line || Serial.availableForWrite()<static_cast<int>(length))return;
+    if(Serial.write(reinterpret_cast<const uint8_t*>(line),length)==length)ridBleExclusionReport.consumeLine();
+}
+
+void printRidBleTiming()
+{
+    const RidBleMessageType types[]={RidBleMessageType::LOCATION,RidBleMessageType::BASIC_ID,
+        RidBleMessageType::OPERATOR_ID,RidBleMessageType::SYSTEM};
+    for(const auto type:types)
+    {
+        const auto s=ridBleBroadcaster.publicationStats(type);
+        const struct {bool available;uint32_t value;} fields[]={
+            {s.lastStartedAvailable,s.lastStartedMs},{s.lastGapAvailable,s.lastGapMs},
+            {s.intervalSampleCount!=0,s.minGapMs},{s.intervalSampleCount!=0,s.maxGapMs},
+            {s.sinceLastAvailable,s.currentTimeSinceLastStartedMs}};
+        char values[5][12];
+        for(size_t i=0;i<5;++i)
+            if(fields[i].available)snprintf(values[i],sizeof(values[i]),"%lu",static_cast<unsigned long>(fields[i].value));
+            else snprintf(values[i],sizeof(values[i]),"NA");
+        Serial.printf("[RID BLE TIMING] msg=%s started=%llu samples=%llu lastStarted_ms=%s lastGap_ms=%s minGap_ms=%s maxGap_ms=%s "
+            "overDeadline=%llu overdue=%s sinceLast_ms=%s overdueEpisodes=%llu excludedTiming=%llu\n",
+            RidBleBroadcaster::messageName(type),static_cast<unsigned long long>(s.startedCount),
+            static_cast<unsigned long long>(s.intervalSampleCount),values[0],values[1],values[2],values[3],
+            static_cast<unsigned long long>(s.deadlineExceededCount),s.overdueAvailable?(s.currentlyOverdue?"YES":"NO"):"UNKNOWN",
+            values[4],static_cast<unsigned long long>(s.overdueEpisodeCount),static_cast<unsigned long long>(s.excludedCount));
+    }
+    const auto& shortGap=ridBleBroadcaster.lastShortPublicationGap();
+    if(!shortGap.available || shortGap.count==lastRidBleShortGapPrinted)return;
+    lastRidBleShortGapPrinted=shortGap.count;
+    char previousSelection[24]="NA",currentSelection[24]="NA",stopMs[12]="NA";
+    if(shortGap.previous.locationSelectionAvailable)snprintf(previousSelection,sizeof(previousSelection),"%llu",static_cast<unsigned long long>(shortGap.previous.locationSelection));
+    if(shortGap.current.locationSelectionAvailable)snprintf(currentSelection,sizeof(currentSelection),"%llu",static_cast<unsigned long long>(shortGap.current.locationSelection));
+    if(shortGap.previousStop.available)snprintf(stopMs,sizeof(stopMs),"%lu",static_cast<unsigned long>(shortGap.previousStop.requestedMs));
+    Serial.printf("[RID BLE TIMING SHORT] msg=%s count=%llu gap_ms=%lu prev_request=%llu request=%llu prev_selection=%s selection=%s "
+        "prev_cb_ms=%lu cb_ms=%lu previous_stop=%s stop_request_ms=%s stop_detail=%u prev_plan=%s plan=%s prev_ids=%u ids=%u current_revoked=%s RF=UNVERIFIED\n",
+        RidBleBroadcaster::messageName(static_cast<RidBleMessageType>(shortGap.messageIndex)),static_cast<unsigned long long>(shortGap.count),
+        static_cast<unsigned long>(shortGap.gapMs),static_cast<unsigned long long>(shortGap.previous.request),
+        static_cast<unsigned long long>(shortGap.current.request),previousSelection,currentSelection,
+        static_cast<unsigned long>(shortGap.previousCompletedMs),static_cast<unsigned long>(shortGap.currentCompletedMs),
+        RidBlePublicationTiming<static_cast<size_t>(RidBleMessageType::COUNT)>::stopName(shortGap.previousStop.reason),stopMs,
+        static_cast<unsigned>(shortGap.previousStop.detail),RidBleBroadcaster::messageName(static_cast<RidBleMessageType>(shortGap.previous.plannedType)),
+        RidBleBroadcaster::messageName(static_cast<RidBleMessageType>(shortGap.current.plannedType)),
+        shortGap.previous.staticAvailability,shortGap.current.staticAvailability,shortGap.currentSelectionRevoked?"YES":"NO");
+}
 
 void printRidBleSummary(const RidBleDiagnostic& d)
 {
+    char advertisingAge[12]="NA",callbackDelay[12]="NA";
+    if(d.advertisingAgeAvailable)snprintf(advertisingAge,sizeof(advertisingAge),"%lu",static_cast<unsigned long>(d.advertisingAgeMs));
+    if(d.callbackDelayAvailable)snprintf(callbackDelay,sizeof(callbackDelay),"%lu",static_cast<unsigned long>(d.callbackDelayMs));
     char receiveAge[16] = "UNKNOWN", timestampAge[16] = "UNKNOWN";
     if (d.locationAge.receiveAgeAvailable)
         snprintf(receiveAge, sizeof(receiveAge), "%lu", static_cast<unsigned long>(d.locationAge.receiveAgeMs));
@@ -96,11 +591,29 @@ void printRidBleSummary(const RidBleDiagnostic& d)
                   static_cast<unsigned long>(d.restartGapMs), d.restartGapAvailable ? "GAP callbacks" : "unavailable",
                   static_cast<unsigned long>(d.maxRestartGapMs), static_cast<unsigned long>(d.switchLatencyMs),
                   static_cast<unsigned long>(d.successfulUpdates), static_cast<unsigned long>(d.failedUpdates));
-    Serial.printf("[RID AGE] rx_ms=%s timestampEstimate_ms=%s sampleAge=UNVERIFIED prepared_ms=%lu advertised_ms=%lu callbackDelay_ms=%lu guard=%s clock=%s BUR0030=OPEN\n",
+    Serial.printf("[RID AGE] rx_ms=%s timestampEstimate_ms=%s sampleAge=UNVERIFIED prepared_ms=%lu advertised_ms=%s callbackDelay_ms=%s guard=%s clock=%s BUR0030=OPEN\n",
                   receiveAge, timestampAge, static_cast<unsigned long>(d.preparedAgeMs),
-                  static_cast<unsigned long>(d.advertisingAgeMs), static_cast<unsigned long>(d.callbackDelayMs),
+        advertisingAge, callbackDelay,
                   d.locationAge.gpiSuppressed ? "BLOCKED" : "PASS/UNVERIFIED",
                   d.locationAge.clockAmbiguous ? "AMBIGUOUS" : "no detected ambiguity");
+    const auto& t=ridBleBroadcaster.dwellTimingDiagnostics();
+    if(t.available)
+    {
+        char callback[12]="NA",delay[12]="NA",age[12]="NA";
+        if(t.completionAvailable)snprintf(callback,sizeof(callback),"%lu",static_cast<unsigned long>(t.completedMs));
+        if(t.callbackDelayAvailable)snprintf(delay,sizeof(delay),"%lu",static_cast<unsigned long>(t.callbackDelayMs));
+        if(t.dwellAgeAvailable)snprintf(age,sizeof(age),"%lu",static_cast<unsigned long>(t.dwellAgeMs));
+        Serial.printf("[RID BLE DWELL] scope=LAST_START msg=%s request=%llu location_selection=%llu selectionValid=%s "
+            "system_handle=%llu handleValid=%s R=%lu E=%lu C=%s P=%lu callbackDelay_ms=%s accepted=%s "
+            "dwell_E=%lu dwell_P=%lu dwellAge_ms=%s stop=%s clock=%s RF=UNVERIFIED\n",
+            RidBleBroadcaster::messageName(t.messageType),static_cast<unsigned long long>(t.identity.request),
+            static_cast<unsigned long long>(t.identity.locationSelection),t.identity.locationSelectionAvailable?"YES":"NO",
+            static_cast<unsigned long long>(t.identity.systemHandle),t.identity.systemHandleAvailable?"YES":"NO",
+            static_cast<unsigned long>(t.requestedMs),static_cast<unsigned long>(t.snapshotMs),callback,
+            static_cast<unsigned long>(t.processedMs),delay,t.startAccepted?"YES":"NO",
+            static_cast<unsigned long>(t.dwellSnapshotMs),static_cast<unsigned long>(t.dwellProcessedMs),age,
+            RidBlePublicationTiming<4>::stopName(t.stopReason),t.processingClockUsed?"TRANSPORT":"CALLER_UNTIMED");
+    }
 }
 
 void reportRidBle(const RidBleDiagnostic& d)
@@ -126,6 +639,9 @@ void reportRidBle(const RidBleDiagnostic& d)
             break;
         }
         case RidBleDiagnosticKind::ADVERTISING:
+#if RID_SYSTEM_DIAGNOSTIC
+            if(d.messageType==RidBleMessageType::SYSTEM)printSystemBleSelectionDiagnostic("STARTED");
+#endif
 #if RID_BLE_VERBOSE_DIAGNOSTIC
             printRidBleSummary(d);
 #endif
@@ -166,6 +682,11 @@ void reportRidBle(const RidBleDiagnostic& d)
             Serial.printf("[RID BLE] Location timestamp guard=%s stale=%s clockAmbiguous=%s; BUR0030=OPEN\n",
                           d.locationAge.gpiSuppressed ? "BLOCKED" : "RELEASED",
                           d.locationAge.timestampStale ? "YES" : "NO", d.locationAge.clockAmbiguous ? "YES" : "NO");
+            break;
+        case RidBleDiagnosticKind::SYSTEM_REVOKED:
+            Serial.printf("[RID BLE SYSTEM] revoked=YES handle=%llu location_selection=%llu check=%u authorization=%s\n",
+                static_cast<unsigned long long>(d.systemHandle),static_cast<unsigned long long>(d.systemLocationSelection),
+                static_cast<unsigned>(d.systemRejection),RidSystemBleProvider::reasonName(d.systemAuthorizationReason));
             break;
     }
 }
@@ -1547,15 +2068,29 @@ void setup()
 
 #if RID_BLE_LEGACY_ENABLED
     // Initialize once before opening UART; runtime GAP operations never wait.
+    ridBleBroadcaster.setLocationObserver(&ridSystemLocationPairing);
+    ridBleBroadcaster.setSystemProvider(&ridSystemBleProvider); // OFF by default; no permissive TX mode.
+#if RID_LOCATION_L4_DIAGNOSTIC
+    ridBleBroadcaster.setLocationDiagnostics(&ridLocationL4);
+#endif
     ridBleBroadcaster.begin(millis());
 #endif
 
+#if RID_UART_RX_BUFFER_4096_EXPERIMENT
+    // The API stores the request; allocation happens in begin(), not here.
+    const size_t rxBufferAccepted = FCSerial.setRxBufferSize(4096);
+#endif
     FCSerial.begin(
         115200,
         SERIAL_8N1,
         FC_RX,
         FC_TX
     );
+#if RID_UART_RX_BUFFER_4096_EXPERIMENT
+    Serial.printf("[RID UART RX AB] requested=4096 api_size=%u accepted=%s uart_started=%s installed_size=UNVERIFIED\n",
+        static_cast<unsigned>(rxBufferAccepted), rxBufferAccepted == 4096 ? "YES" : "NO",
+        FCSerial ? "YES" : "NO");
+#endif
 
     Serial.println();
     Serial.println("====================================");
@@ -1574,12 +2109,20 @@ void setup()
 
 void loop()
 {
+#if RID_TRANSPORT_DIAGNOSTIC
+    ridTransportDiagnostics.uartService(millis());
+    ridTransportDiagnostics.availableBeforeDrain(static_cast<uint32_t>(FCSerial.available()));
+#endif
     while (FCSerial.available() > 0)
     {
         uint8_t c = FCSerial.read();
 
         byteCount++;
 
+#if RID_TRANSPORT_DIAGNOSTIC
+        const uint64_t parserStartUs=static_cast<uint64_t>(esp_timer_get_time());
+        ridTransportDiagnostics.uartService(static_cast<uint32_t>(parserStartUs/1000));
+#endif
         if (mavlink_parse_char(
                 MAVLINK_COMM_0,
                 c,
@@ -1596,12 +2139,39 @@ if (msg.sysid == TIMING_FC_SYSID &&
     msg.compid == TIMING_FC_COMPID)
 {
     mavlinkAdapter.handleMessage(msg, rxNowMs);
+#if RID_TRANSPORT_DIAGNOSTIC
+    if(msg.msgid==MAVLINK_MSG_ID_GLOBAL_POSITION_INT)
+        ridTransportDiagnostics.gpi(mavlinkAdapter.locationApplicability());
+#endif
+    // Observe every selected message so a batch cannot hide contradictory
+    // lifecycle evidence. Source timestamps remain the adapter's RX times.
+    updateRidTakeoffFromMavlink(ridTakeoffSnapshot, mavlinkAdapter, droneState, rxNowMs);
 #if RID_BLE_LEGACY_ENABLED
     // Observe timestamp fields without altering adapter/state production policy.
     if (msg.msgid == MAVLINK_MSG_ID_SYSTEM_TIME)
         ridLocationAgeMonitor.observeSystemTime(mavlink_msg_system_time_get_time_boot_ms(&msg), rxNowMs);
     else if (msg.msgid == MAVLINK_MSG_ID_GLOBAL_POSITION_INT)
-        ridLocationAgeMonitor.observePosition(mavlink_msg_global_position_int_get_time_boot_ms(&msg), rxNowMs);
+        ridLocationAgeMonitor.observePosition(mavlinkAdapter.locationApplicability());
+#endif
+    // Genuine per-message provenance; no additional Location guard snapshots.
+    const auto pairingUtc = mavlinkAdapter.utcEvidence(rxNowMs);
+    ridSystemLocationPairing.observeContext(msg.sysid, msg.compid, ridTakeoffSnapshot, pairingUtc, rxNowMs);
+    if (msg.msgid == MAVLINK_MSG_ID_GLOBAL_POSITION_INT)
+    {
+        ridSystemLocationPairing.observeGpi(mavlinkAdapter.locationApplicability(), droneState, pairingUtc);
+#if RID_LOCATION_L4_DIAGNOSTIC && RID_BLE_LEGACY_ENABLED
+        ridLocationL4.observeGpi(mavlinkAdapter.locationApplicability(), ridSystemLocationPairing.applicabilityEvidence().event,
+                               mavlinkAdapter.locationClockGeneration());
+#endif
+        ridSystemPreparation.observeApplicability(ridSystemLocationPairing.applicabilityEvidence(),
+                                                 ridSystemLocationPairing.applicabilityContext(), rxNowMs);
+    }
+#if RID_SYSTEM_TIME_EVIDENCE_DIAGNOSTIC
+    if(msg.msgid==MAVLINK_MSG_ID_SYSTEM_TIME || msg.msgid==MAVLINK_MSG_ID_GPS_RAW_INT ||
+       msg.msgid==MAVLINK_MSG_ID_GLOBAL_POSITION_INT)
+        ridSystemTimeEvidence.observe(msg,rxNowMs,mavlinkAdapter.locationApplicability(),
+            ridSystemLocationPairing.applicabilityContext(),mavlinkAdapter.locationSourceGeneration(),
+            mavlinkAdapter.locationClockGeneration());
 #endif
 }
 
@@ -1646,6 +2216,10 @@ if (msg.sysid == TIMING_FC_SYSID &&
             }
          }
     }
+#if RID_TRANSPORT_DIAGNOSTIC
+        ridTransportDiagnostics.parserDispatch(static_cast<uint32_t>(parserStartUs),
+            static_cast<uint32_t>(esp_timer_get_time()));
+#endif
 }
 
 
@@ -1654,14 +2228,79 @@ const uint32_t freshnessNowMs = millis();
 
 // Always check freshness, even when no UART data arrives.
 mavlinkAdapter.updateFreshness(freshnessNowMs);
+// Run even without UART traffic, TIMING_ONLY prints, or enabled diagnostics.
+updateRidTakeoffFromMavlink(ridTakeoffSnapshot, mavlinkAdapter, droneState, freshnessNowMs);
+// Prepare only after production freshness and tracker updates. No BLE handoff.
+ridSystemLocationPairing.observeContext(TIMING_FC_SYSID, TIMING_FC_COMPID, ridTakeoffSnapshot,
+                                      mavlinkAdapter.utcEvidence(freshnessNowMs), freshnessNowMs);
+ridSystemPreparation.prepare(ridTakeoffSnapshot, ridSystemLocationPairing.applicabilityEvidence(),
+                             ridSystemLocationPairing.applicabilityContext(), freshnessNowMs);
+RidSystemBleContext systemBleContext;
+systemBleContext.utcGenerationAvailable=true;
+systemBleContext.utcGeneration=mavlinkAdapter.locationClockGeneration();
+systemBleContext.utcQuarantined=mavlinkAdapter.locationUtcQuarantinedForDiagnostics();
+systemBleContext.sourceGenerationAvailable=mavlinkAdapter.locationApplicability().observed;
+systemBleContext.sourceGeneration=mavlinkAdapter.locationApplicability().sourceGeneration;
 #if RID_BLE_LEGACY_ENABLED
-ridBleBroadcaster.update(freshnessNowMs, droneState, ridLocationAgeMonitor.snapshot(freshnessNowMs));
+#if RID_LOCATION_L4_DIAGNOSTIC
+ridLocationL4.context(ridSystemLocationPairing.applicabilityContext().clockGeneration,
+    mavlinkAdapter.locationClockGeneration(), mavlinkAdapter.locationUtcQuarantinedForDiagnostics(),
+    droneState.locationTimestampValid, mavlinkAdapter.utcEvidence(freshnessNowMs));
+#endif
+#if RID_LOCATION_L4_DIAGNOSTIC || RID_TRANSPORT_DIAGNOSTIC
+RidLocationAgeOperands l4Operands;
+auto outgoingLocationGuard = ridLocationAgeMonitor.snapshot(freshnessNowMs, &l4Operands);
+#else
+auto outgoingLocationGuard = ridLocationAgeMonitor.snapshot(freshnessNowMs);
+#endif
+outgoingLocationGuard.utcGenerationAvailable = true;
+outgoingLocationGuard.utcGeneration = mavlinkAdapter.locationClockGeneration();
+#if RID_TRANSPORT_DIAGNOSTIC
+ridTransportDiagnostics.guard(freshnessNowMs,outgoingLocationGuard,l4Operands);
+#endif
+#if RID_LOCATION_L4_DIAGNOSTIC
+ridLocationL4.guard(freshnessNowMs, outgoingLocationGuard, l4Operands);
+#endif
+ridSystemLocationPairing.update(ridSystemPreparation, droneState, outgoingLocationGuard, freshnessNowMs);
+RidBleLocationContext locationContext;
+locationContext.available = true;
+locationContext.location = mavlinkAdapter.locationApplicability();
+locationContext.continuity = ridSystemLocationPairing.applicabilityContext();
+locationContext.utcQuarantined = mavlinkAdapter.locationUtcQuarantinedForDiagnostics();
+locationContext.ageMonitor = &ridLocationAgeMonitor;
+ridBleBroadcaster.update(freshnessNowMs, droneState, outgoingLocationGuard, &locationContext, &systemBleContext);
 if (static_cast<uint32_t>(freshnessNowMs - lastRidBleSummaryMs) >= 5000)
 {
     lastRidBleSummaryMs = freshnessNowMs;
     printRidBleSummary(ridBleBroadcaster.diagnostics(freshnessNowMs));
+    if(RID_BLE_TIMING_DIAGNOSTIC)printRidBleTiming();
+    if(RID_BLE_TIMING_EXCLUSION_DIAGNOSTIC)queueRidBleExclusions();
+#if RID_LOCATION_L4_DIAGNOSTIC
+    ridLocationL4.beginReport(freshnessNowMs);
+#endif
+}
+#if RID_LOCATION_L4_DIAGNOSTIC
+drainLocationL4(); // One self-contained, already-bufferable chunk per UART/parser loop.
+#endif
+if(RID_BLE_TIMING_EXCLUSION_DIAGNOSTIC)drainRidBleExclusions();
+#endif
+// Independent provider retirement also runs when BLE/diagnostics are disabled.
+ridSystemBleProvider.update(systemBleContext,freshnessNowMs);
+#if RID_TAKEOFF_DIAGNOSTIC
+if (static_cast<uint32_t>(freshnessNowMs - lastTakeoffDiagnosticMs) >= 5000)
+{
+    lastTakeoffDiagnosticMs = freshnessNowMs;
+    printTakeoffDiagnostic(freshnessNowMs);
 }
 #endif
+// A constant conditional keeps diagnostic code type-checked in default builds;
+// printing never drives the gate, tracker, telemetry processing or BLE schedule.
+if (RID_SYSTEM_DIAGNOSTIC &&
+    static_cast<uint32_t>(freshnessNowMs - lastSystemDiagnosticMs) >= SYSTEM_DIAGNOSTIC_PERIOD_MS)
+{
+    lastSystemDiagnosticMs = freshnessNowMs;
+    printSystemDiagnostic(ridSystemPreparation.result());
+}
 #if RID_LOCATION_PACKET_DIAGNOSTIC
 if (static_cast<uint32_t>(
         freshnessNowMs - lastRidLocationPacketPrintMs
@@ -1737,5 +2376,11 @@ if (static_cast<uint32_t>(
 
     printMavlinkTiming(reportNowMs);
 }
+#endif
+#if RID_TRANSPORT_DIAGNOSTIC
+drainTransportDiagnostics();
+#endif
+#if RID_SYSTEM_TIME_EVIDENCE_DIAGNOSTIC
+drainSystemTimeEvidence();
 #endif
 }

@@ -17,6 +17,7 @@ public:
     int32_t start() override;
     int32_t stop() override;
     bool poll(RidBleTransportEvent& event) override;
+    uint32_t publicationNowMs() const override;
     const uint8_t* publicAddress() const { return address; }
     const char* initializationStep() const { return initStep; }
 
