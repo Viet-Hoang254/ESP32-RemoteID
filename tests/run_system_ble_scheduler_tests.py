@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parents[1]
 BUILD=ROOT/'.pio'/'host-system-ble-scheduler-tests'
 SOURCES=['RidSystemBleProvider','RidSystemLocationPairing','RidSystemPreparation','RidTakeoffSnapshot',
          'MavlinkAdapter','RidUtcEvidence','RidSystemTimestampGate','RidSystemMapper','RidSystemEncoder',
-         'RidBleBroadcaster','RidLocationAgeMonitor','RidBasicIdEncoder','RidOperatorIdEncoder',
+         'RidBleBroadcaster','RidLocationAgeMonitor','RidBasicIdEncoder','RidOperatorIdEncoder','RidSelfIdEncoder',
          'RidLocationMapper','RidLocationEncoder','RidLocationL4Diagnostics']
 
 def main():

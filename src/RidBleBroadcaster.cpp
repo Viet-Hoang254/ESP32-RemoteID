@@ -7,6 +7,8 @@
 static_assert(RidLocationEncoder::MESSAGE_SIZE == 25, "Location payload must be 25 bytes");
 static_assert(RidBasicIdEncoder::MESSAGE_SIZE == 25, "Basic ID payload must be 25 bytes");
 static_assert(RidOperatorIdEncoder::MESSAGE_SIZE == 25, "Operator ID payload must be 25 bytes");
+static_assert(RidSelfIdEncoder::MESSAGE_SIZE == 25, "Self-ID payload must be 25 bytes");
+static_assert(RidAuthEncoder::MESSAGE_SIZE == 25, "Auth payload must be 25 bytes");
 
 namespace
 {
@@ -16,7 +18,9 @@ struct StaticSlot { RidBleMessageType type; uint32_t maxGapMs; };
 const StaticSlot STATIC_SLOTS[] = {
     {RidBleMessageType::BASIC_ID, RidBleBroadcaster::BASIC_ID_MAX_GAP_MS},
     {RidBleMessageType::OPERATOR_ID, RidBleBroadcaster::OPERATOR_ID_MAX_GAP_MS},
-    {RidBleMessageType::SYSTEM, RidBleBroadcaster::SYSTEM_MAX_GAP_MS}
+    {RidBleMessageType::SYSTEM, RidBleBroadcaster::SYSTEM_MAX_GAP_MS},
+    {RidBleMessageType::SELF_ID, RidBleBroadcaster::SELF_ID_MAX_GAP_MS},
+    {RidBleMessageType::AUTH, RidBleBroadcaster::AUTH_MAX_GAP_MS}
 };
 constexpr size_t STATIC_SLOT_COUNT = sizeof(STATIC_SLOTS) / sizeof(STATIC_SLOTS[0]);
 size_t staticIndex(RidBleMessageType type)
@@ -126,6 +130,36 @@ bool RidBleLegacyFrame::encodeSystem(RidSystemBleSource& source, const RidSystem
     memcpy(out,prefix,sizeof(prefix));out[5]=counter;
     memcpy(out+6,c->systemPacket,MESSAGE_SIZE);
     return true;
+}
+
+namespace
+{
+bool encodeInternalFrame(const uint8_t* message, size_t messageLength, uint8_t expectedWireType,
+                         uint8_t counter, uint8_t* out, size_t outSize)
+{
+    if (out == nullptr || outSize < RidBleLegacyFrame::ADVERTISING_SIZE) return false;
+    memset(out, 0, RidBleLegacyFrame::ADVERTISING_SIZE);
+    if (message == nullptr || messageLength != RidBleLegacyFrame::MESSAGE_SIZE) return false;
+    const uint8_t wireType = message[0] >> 4;
+    if ((message[0] & 0x0f) != 2 || wireType != expectedWireType) return false;
+    const uint8_t prefix[] = {0x1e, 0x16, 0xfa, 0xff, 0x0d};
+    memcpy(out, prefix, sizeof(prefix));
+    out[5] = counter;
+    memcpy(out + 6, message, RidBleLegacyFrame::MESSAGE_SIZE);
+    return true;
+}
+} // namespace
+
+bool RidBleLegacyFrame::encodeSelfId(const uint8_t* message, size_t messageLength,
+                                     uint8_t counter, uint8_t* out, size_t outSize)
+{
+    return encodeInternalFrame(message, messageLength, 3, counter, out, outSize);
+}
+
+bool RidBleLegacyFrame::encodeAuth(const uint8_t* message, size_t messageLength,
+                                   uint8_t counter, uint8_t* out, size_t outSize)
+{
+    return encodeInternalFrame(message, messageLength, 2, counter, out, outSize);
 }
 
 RidBleBroadcaster::RidBleBroadcaster(RidBleTransport& transport,
@@ -279,6 +313,21 @@ bool RidBleBroadcaster::attachSystemSource(RidSystemBleSource* source)
 bool RidBleBroadcaster::setSystemProvider(RidSystemBleProvider* provider)
 { return attachSystemSource(provider); }
 
+bool RidBleBroadcaster::setSelfId(RidSelfIdDescType descType, const char* description)
+{
+    if (state != State::NOT_STARTED && state != State::READY) return false;
+    selfIdConfigured = true;
+    selfIdValid = RidSelfIdEncoder().encode(descType, description, selfIdPacket);
+    return selfIdValid;
+}
+
+bool RidBleBroadcaster::setAuthSource(RidAuthSource* source)
+{
+    if (state != State::NOT_STARTED && state != State::READY) return false;
+    authSource = source;
+    return true;
+}
+
 bool RidBleBroadcaster::systemSchedulingEnabled() const
 { return systemSource && systemSource->schedulingEnabled(); }
 
@@ -349,7 +398,7 @@ const char* RidBleBroadcaster::l4StateName() const
 }
 void RidBleBroadcaster::l4Record(RidLocationL4BleEvent event, uint32_t nowMs, bool available, uint32_t completed, uint32_t stopMask)
 {
-    if(currentType==RidBleMessageType::SYSTEM)return; // Existing L4 publication storage has three types.
+    if (static_cast<uint8_t>(currentType) >= 3) return; // Existing L4 publication storage has three types.
     if (locationDiagnostics)
         locationDiagnostics->ble(event, l4StateName(), static_cast<uint8_t>(currentType), locationSelection,
             advertisingData[5], nowMs, currentLocationAge(nowMs), available, completed, stopMask);
@@ -594,7 +643,23 @@ void RidBleBroadcaster::update(uint32_t nowMs, const DroneStateV1& freshnessChec
                 report(RidBleDiagnosticKind::DEADLINE_MISSED, RidBleOperation::START, 0, nowMs, gap);
             lastPublishedMs[index] = completedMs;
             published[index] = true;
-            nextCounter[index] = static_cast<uint8_t>(nextCounter[index] + 1U);
+            if (currentType == RidBleMessageType::AUTH && authSource != nullptr)
+            {
+                // ASTM F3411-22a 5.4.4.2 (BUR0060): all pages in a multi-page
+                // Authentication set share the same Message Counter; advance
+                // the counter only once the last page in the set completes.
+                const size_t pages = authSource->pageCount();
+                const size_t cur = authSource->currentPageIndex();
+                authSource->advancePage(nowMs);
+                if (pages == 0 || cur + 1 >= pages)
+                {
+                    nextCounter[index] = static_cast<uint8_t>(nextCounter[index] + 1U);
+                }
+            }
+            else
+            {
+                nextCounter[index] = static_cast<uint8_t>(nextCounter[index] + 1U);
+            }
             ++successfulUpdates;
             // Observe only this accepted STARTED operation's ORIGINAL callback
             // time. Missing/invalid timing never falls back to loop time here.
@@ -634,29 +699,74 @@ void RidBleBroadcaster::update(uint32_t nowMs, const DroneStateV1& freshnessChec
 
     if (state == State::READY)
     {
+        if (authSource != nullptr)
+        {
+            RidAuthInputs authInputs;
+            authInputs.hasBasicId = basicIdValid;
+            if (basicIdValid) memcpy(authInputs.basicIdPacket, basicPacket, sizeof(basicPacket));
+            authInputs.hasOperatorId = operatorIdValid;
+            if (operatorIdValid) memcpy(authInputs.operatorIdPacket, operatorPacket, sizeof(operatorPacket));
+            authInputs.hasSelfId = selfIdValid;
+            if (selfIdValid) memcpy(authInputs.selfIdPacket, selfIdPacket, sizeof(selfIdPacket));
+            authInputs.hasLocation = true;
+            RidLocationEncoder().encode(RidLocationMapper().map(outgoingState), authInputs.locationPacket);
+            authInputs.unixTimestampValid = outgoingState.locationTimestampValid;
+            authInputs.unixTimestampSeconds = outgoingState.locationTimestampValid
+                ? (outgoingState.locationTimestampUtcUs / 1000000ULL)
+                : 0ULL;
+            authSource->update(nowMs, authInputs);
+        }
         // Prefer fresh Location after a delayed loop instead of catching up
         // missed slots with stale cached packets. Healthy operation alternates.
         currentType = nextType;
         systemSelected=false;systemRevoked=false;systemRejection=RidBleSystemRejection::NONE;
         systemToken=RidSystemBleToken();
-        if ((!basicIdValid && !operatorIdValid && !systemSchedulingEnabled()) || (published[1] &&
-            static_cast<uint32_t>(nowMs - lastPublishedMs[1]) >= 750))
+        if ((!basicIdValid && !operatorIdValid && !systemSchedulingEnabled() && !selfIdValid && !authAvailable()) ||
+            (published[1] && static_cast<uint32_t>(nowMs - lastPublishedMs[1]) >= 750))
             currentType = RidBleMessageType::LOCATION;
         if(currentType!=RidBleMessageType::LOCATION)currentType=selectStatic(nowMs,systemContext);
         uint8_t packet[25];
         if (currentType == RidBleMessageType::BASIC_ID) memcpy(packet, basicPacket, sizeof(packet));
         else if (currentType == RidBleMessageType::OPERATOR_ID) memcpy(packet, operatorPacket, sizeof(packet));
+        else if (currentType == RidBleMessageType::SELF_ID) memcpy(packet, selfIdPacket, sizeof(packet));
+        else if (currentType == RidBleMessageType::AUTH)
+        {
+            if (authSource == nullptr || !authSource->currentPagePacket(packet))
+            {
+                advanceStatic(currentType);
+                currentType = RidBleMessageType::LOCATION;
+                RidLocationEncoder().encode(RidLocationMapper().map(outgoingState), packet);
+            }
+        }
         else if(currentType==RidBleMessageType::SYSTEM)memcpy(packet,selectedSystem.systemPacket,sizeof(packet));
         else RidLocationEncoder().encode(RidLocationMapper().map(outgoingState), packet);
-        const bool framed=currentType==RidBleMessageType::SYSTEM
-            ? revalidateSystem(systemContext,nowMs) &&
+        bool framed = false;
+        if (currentType == RidBleMessageType::SYSTEM)
+        {
+            framed = revalidateSystem(systemContext,nowMs) &&
               RidBleLegacyFrame::encodeSystem(*systemSource,systemToken,*systemContext,nowMs,
                   nextCounter[static_cast<size_t>(currentType)],advertisingData,sizeof(advertisingData)) &&
               revalidateSystem(systemContext,nowMs) &&
-              memcmp(advertisingData+6,selectedSystem.systemPacket,25)==0
-            : RidBleLegacyFrame::encode(packet, sizeof(packet),
-                                      nextCounter[static_cast<size_t>(currentType)],
-                                      advertisingData, sizeof(advertisingData));
+              memcmp(advertisingData+6,selectedSystem.systemPacket,25)==0;
+        }
+        else if (currentType == RidBleMessageType::SELF_ID)
+        {
+            framed = RidBleLegacyFrame::encodeSelfId(packet, sizeof(packet),
+                                                     nextCounter[static_cast<size_t>(currentType)],
+                                                     advertisingData, sizeof(advertisingData));
+        }
+        else if (currentType == RidBleMessageType::AUTH)
+        {
+            framed = RidBleLegacyFrame::encodeAuth(packet, sizeof(packet),
+                                                   nextCounter[static_cast<size_t>(currentType)],
+                                                   advertisingData, sizeof(advertisingData));
+        }
+        else
+        {
+            framed = RidBleLegacyFrame::encode(packet, sizeof(packet),
+                                               nextCounter[static_cast<size_t>(currentType)],
+                                               advertisingData, sizeof(advertisingData));
+        }
         if(!framed && currentType==RidBleMessageType::SYSTEM)
         {
             revokeSystem(RidBleSystemRejection::AUTHORIZATION,nowMs);
@@ -843,6 +953,8 @@ bool RidBleBroadcaster::staticAvailable(RidBleMessageType type) const
     if(type==RidBleMessageType::BASIC_ID)return basicIdValid;
     if(type==RidBleMessageType::OPERATOR_ID)return operatorIdValid;
     if(type==RidBleMessageType::SYSTEM)return systemSchedulingEnabled();
+    if(type==RidBleMessageType::SELF_ID)return selfIdValid;
+    if(type==RidBleMessageType::AUTH)return authAvailable();
     return false;
 }
 void RidBleBroadcaster::advanceStatic(RidBleMessageType type)
@@ -879,6 +991,7 @@ const char* RidBleBroadcaster::operationName(RidBleOperation operation)
         case RidBleOperation::BASIC_VALIDATE: return "BASIC_VALIDATE";
         case RidBleOperation::FRAME: return "FRAME";
         case RidBleOperation::OPERATOR_VALIDATE: return "OPERATOR_VALIDATE";
+        case RidBleOperation::SELF_ID_VALIDATE: return "SELF_ID_VALIDATE";
         default: return "UNKNOWN";
     }
 }
@@ -891,6 +1004,8 @@ const char* RidBleBroadcaster::messageName(RidBleMessageType type)
         case RidBleMessageType::LOCATION: return "LOCATION";
         case RidBleMessageType::OPERATOR_ID: return "OPERATOR_ID";
         case RidBleMessageType::SYSTEM: return "SYSTEM";
+        case RidBleMessageType::SELF_ID: return "SELF_ID";
+        case RidBleMessageType::AUTH: return "AUTH";
         default: return "UNKNOWN";
     }
 }

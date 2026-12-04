@@ -22,7 +22,7 @@ def main():
     BUILD.mkdir(parents=True, exist_ok=True)
     exe = BUILD / ("ble_legacy_tests.exe" if os.name == "nt" else "ble_legacy_tests")
     sources = ["RidBleBroadcaster.cpp", "RidLocationAgeMonitor.cpp", "RidBasicIdEncoder.cpp", "RidOperatorIdEncoder.cpp",
-               "RidLocationMapper.cpp", "RidLocationEncoder.cpp"]
+               "RidSelfIdEncoder.cpp", "RidLocationMapper.cpp", "RidLocationEncoder.cpp"]
     subprocess.run([cxx, "-std=c++11", "-O2", "-Wall", "-Wextra", "-pedantic",
                     "-I", str(ROOT / "include"),
                     str(ROOT / "tests" / "ble_legacy_tests.cpp"),

@@ -15,7 +15,7 @@ def main():
         raise RuntimeError("G++ and installed MAVLink headers are required")
     sources = ["RidSystemBleProvider", "RidSystemLocationPairing", "RidSystemPreparation", "RidTakeoffSnapshot",
                "MavlinkAdapter", "RidUtcEvidence", "RidSystemTimestampGate", "RidSystemMapper", "RidSystemEncoder",
-               "RidBleBroadcaster", "RidLocationAgeMonitor", "RidBasicIdEncoder", "RidOperatorIdEncoder",
+               "RidBleBroadcaster", "RidLocationAgeMonitor", "RidBasicIdEncoder", "RidOperatorIdEncoder", "RidSelfIdEncoder",
                "RidLocationMapper", "RidLocationEncoder"]
     BUILD.mkdir(parents=True, exist_ok=True)
     outputs = []

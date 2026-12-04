@@ -31,7 +31,7 @@ def main():
     exe = BUILD / ("system_preparation_tests.exe" if os.name == "nt" else "system_preparation_tests")
     sources = ["RidSystemPreparation.cpp", "RidTakeoffSnapshot.cpp", "MavlinkAdapter.cpp", "RidUtcEvidence.cpp",
                "RidSystemTimestampGate.cpp", "RidSystemMapper.cpp", "RidSystemEncoder.cpp", "RidBleBroadcaster.cpp",
-               "RidLocationAgeMonitor.cpp", "RidBasicIdEncoder.cpp", "RidOperatorIdEncoder.cpp",
+               "RidLocationAgeMonitor.cpp", "RidBasicIdEncoder.cpp", "RidOperatorIdEncoder.cpp", "RidSelfIdEncoder.cpp",
                "RidLocationMapper.cpp", "RidLocationEncoder.cpp"]
     subprocess.run([cxx, "-std=c++11", "-O2", "-Wall", "-Wextra", "-Wno-address-of-packed-member",
                     "-I", str(ROOT / "include"), "-I", str(mavlink),

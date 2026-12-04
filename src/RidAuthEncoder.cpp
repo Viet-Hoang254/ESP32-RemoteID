@@ -8,6 +8,11 @@ namespace
 constexpr uint8_t AUTH_MESSAGE_TYPE = 2;
 constexpr uint8_t PROTOCOL_VERSION = 2;
 
+bool isValidAuthType(uint8_t rawType)
+{
+    return rawType <= 5 || (rawType >= 0x0A && rawType <= 0x0F);
+}
+
 } // namespace
 
 static_assert(
@@ -63,6 +68,12 @@ bool RidAuthEncoder::encodePage(
 ) const
 {
     if (out == nullptr)
+    {
+        return false;
+    }
+
+    const uint8_t rawAuthType = static_cast<uint8_t>(authType);
+    if (!isValidAuthType(rawAuthType))
     {
         return false;
     }

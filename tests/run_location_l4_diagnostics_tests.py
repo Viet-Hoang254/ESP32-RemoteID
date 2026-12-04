@@ -25,7 +25,7 @@ def main():
     sources = ["RidLocationL4Diagnostics.cpp", "RidSystemLocationPairing.cpp", "RidSystemPreparation.cpp",
                "RidTakeoffSnapshot.cpp", "MavlinkAdapter.cpp", "RidUtcEvidence.cpp", "RidSystemTimestampGate.cpp",
                "RidSystemMapper.cpp", "RidSystemEncoder.cpp", "RidBleBroadcaster.cpp", "RidLocationAgeMonitor.cpp",
-               "RidBasicIdEncoder.cpp", "RidOperatorIdEncoder.cpp", "RidLocationMapper.cpp", "RidLocationEncoder.cpp"]
+               "RidBasicIdEncoder.cpp", "RidOperatorIdEncoder.cpp", "RidSelfIdEncoder.cpp", "RidLocationMapper.cpp", "RidLocationEncoder.cpp"]
     outputs, controls = [], []
     for flag in (0, 1):
         exe = BUILD / (f"location_l4_{flag}" + (".exe" if os.name == "nt" else ""))

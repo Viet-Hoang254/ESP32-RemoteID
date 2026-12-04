@@ -6,6 +6,8 @@
 #include "RidLocationMapper.h"
 #include "RidLocationAgeMonitor.h"
 #include "RidOperatorIdEncoder.h"
+#include "RidSelfIdEncoder.h"
+#include "RidAuthSource.h"
 #include "RidBleLocationObserver.h"
 #include "RidSystemBleSource.h"
 #include "RidBlePublicationTiming.h"
@@ -14,8 +16,17 @@
 #endif
 
 // Internal storage/scheduler indices. OPERATOR_ID index 2 has ASTM wire type 5.
-enum class RidBleMessageType : uint8_t { BASIC_ID = 0, LOCATION = 1, OPERATOR_ID = 2, SYSTEM = 3, COUNT = 4 };
-enum class RidBleOperation : uint8_t { INITIALIZE, CONFIGURE, START, STOP, EVENT_QUEUE, BASIC_VALIDATE, FRAME, OPERATOR_VALIDATE };
+enum class RidBleMessageType : uint8_t
+{
+    BASIC_ID = 0,
+    LOCATION = 1,
+    OPERATOR_ID = 2,
+    SYSTEM = 3,
+    SELF_ID = 4,
+    AUTH = 5,
+    COUNT = 6
+};
+enum class RidBleOperation : uint8_t { INITIALIZE, CONFIGURE, START, STOP, EVENT_QUEUE, BASIC_VALIDATE, FRAME, OPERATOR_VALIDATE, SELF_ID_VALIDATE };
 enum class RidBleEventType : uint8_t { CONFIGURED, STARTED, STOPPED, QUEUE_OVERFLOW };
 
 struct RidBleTransportEvent
@@ -60,6 +71,10 @@ private:
     // rechecking the provider token; generic encode() continues rejecting type 4.
     static bool encodeSystem(RidSystemBleSource& source, const RidSystemBleToken& token,
         const RidSystemBleContext& context, uint32_t nowMs, uint8_t counter,
+        uint8_t* out, size_t outSize);
+    static bool encodeSelfId(const uint8_t* message, size_t messageLength, uint8_t counter,
+        uint8_t* out, size_t outSize);
+    static bool encodeAuth(const uint8_t* message, size_t messageLength, uint8_t counter,
         uint8_t* out, size_t outSize);
 };
 
@@ -135,6 +150,8 @@ public:
     static constexpr uint32_t BASIC_ID_MAX_GAP_MS = 3000;
     static constexpr uint32_t OPERATOR_ID_MAX_GAP_MS = 3000;
     static constexpr uint32_t SYSTEM_MAX_GAP_MS = 3000;
+    static constexpr uint32_t SELF_ID_MAX_GAP_MS = 3000;
+    static constexpr uint32_t AUTH_MAX_GAP_MS = 3000;
     static constexpr int32_t OPERATION_TIMEOUT = -1;
     static constexpr int32_t UNEXPECTED_EVENT = -2;
     static constexpr int32_t INVALID_FRAME = -3;
@@ -149,6 +166,8 @@ public:
     // Attach before begin(); observation never participates in BLE decisions.
     bool setLocationObserver(RidBleLocationObserver* observer);
     bool setSystemProvider(RidSystemBleProvider* provider);
+    bool setSelfId(RidSelfIdDescType descType, const char* description);
+    bool setAuthSource(RidAuthSource* source);
 #if RID_SYSTEM_BLE_HOST_TEST
     bool setSystemTestSource(RidSystemBleSource* source) { return attachSystemSource(source); }
 #endif
@@ -163,6 +182,8 @@ public:
     bool healthy() const;
     bool basicIdAvailable() const { return basicIdValid; }
     bool operatorIdAvailable() const { return operatorIdValid; }
+    bool selfIdAvailable() const { return selfIdValid; }
+    bool authAvailable() const { return authSource != nullptr && authSource->hasActiveSnapshot(); }
     RidBleDiagnostic diagnostics(uint32_t nowMs) const;
     const uint8_t* currentAdvertisingData() const { return advertisingData; }
     // Historical selected evidence/reason, not a transmission permission API.
@@ -200,8 +221,12 @@ private:
     bool basicIdValid = false;
     bool operatorIdConfigured = false;
     bool operatorIdValid = false;
+    bool selfIdConfigured = false;
+    bool selfIdValid = false;
+    RidAuthSource* authSource = nullptr;
     uint8_t basicPacket[25] = {};
     uint8_t operatorPacket[25] = {};
+    uint8_t selfIdPacket[25] = {};
     uint8_t advertisingData[31] = {};
     static constexpr size_t MESSAGE_TYPE_COUNT = static_cast<size_t>(RidBleMessageType::COUNT);
     RidBlePublicationTiming<MESSAGE_TYPE_COUNT> publicationTiming;

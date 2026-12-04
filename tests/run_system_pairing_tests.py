@@ -32,7 +32,7 @@ def main():
     sources = ["RidSystemLocationPairing.cpp", "RidSystemPreparation.cpp", "RidTakeoffSnapshot.cpp",
                "MavlinkAdapter.cpp", "RidUtcEvidence.cpp", "RidSystemTimestampGate.cpp", "RidSystemMapper.cpp",
                "RidSystemEncoder.cpp", "RidBleBroadcaster.cpp", "RidLocationAgeMonitor.cpp",
-               "RidBasicIdEncoder.cpp", "RidOperatorIdEncoder.cpp", "RidLocationMapper.cpp", "RidLocationEncoder.cpp"]
+               "RidBasicIdEncoder.cpp", "RidOperatorIdEncoder.cpp", "RidSelfIdEncoder.cpp", "RidLocationMapper.cpp", "RidLocationEncoder.cpp"]
     subprocess.run([cxx, "-std=c++11", "-O2", "-Wall", "-Wextra", "-Wno-address-of-packed-member",
                     "-I", str(ROOT / "include"), "-I", str(mavlink),
                     str(ROOT / "tests" / "system_pairing_tests.cpp"),
