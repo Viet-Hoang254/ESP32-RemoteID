@@ -1,8 +1,10 @@
 #pragma once
 
 #include "RidBleBroadcaster.h"
+#include "RidAntennaConfig.h"
 
 #include <atomic>
+#include <esp_bt.h>
 #include <esp_gap_ble_api.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -20,6 +22,9 @@ public:
     uint32_t publicationNowMs() const override;
     const uint8_t* publicAddress() const { return address; }
     const char* initializationStep() const { return initStep; }
+    esp_power_level_t txPowerLevel() const { return configuredTxPower; }
+    int8_t txPowerDbm() const { return txPowerDbmValue; }
+    bool setTxPowerLevel(esp_power_level_t level);
 
 private:
     static Esp32RidBleTransport* instance;
@@ -30,6 +35,8 @@ private:
     std::atomic<bool> overflow{false};
     uint8_t address[6] = {};
     esp_ble_adv_params_t params = {};
+    esp_power_level_t configuredTxPower = static_cast<esp_power_level_t>(RID_ANTENNA_BLE_TX_POWER_LEVEL);
+    int8_t txPowerDbmValue = RidAntennaConfig::bleLevelToDbm(RID_ANTENNA_BLE_TX_POWER_LEVEL);
     const char* initStep = "not_started";
     static void gapCallback(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t* param);
     void enqueue(RidBleEventType type, int32_t status);

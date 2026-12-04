@@ -57,6 +57,21 @@ int32_t Esp32RidBleTransport::begin()
     }
     if (status == ESP_OK)
     {
+        initStep = "ble_tx_power";
+        const esp_err_t advPwrStatus = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, configuredTxPower);
+        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, configuredTxPower);
+        if (advPwrStatus == ESP_OK)
+        {
+            const esp_power_level_t actual = esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_ADV);
+            if (static_cast<uint8_t>(actual) <= 7)
+            {
+                configuredTxPower = actual;
+                txPowerDbmValue = RidAntennaConfig::bleLevelToDbm(static_cast<uint8_t>(actual));
+            }
+        }
+    }
+    if (status == ESP_OK)
+    {
         initStep = "public_address";
         const uint8_t* deviceAddress = esp_bt_dev_get_address();
         if (deviceAddress == nullptr) status = ESP_FAIL;
@@ -82,6 +97,17 @@ int32_t Esp32RidBleTransport::begin()
     params.adv_filter_policy = ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY;
     initStep = "ready";
     return ESP_OK;
+}
+
+bool Esp32RidBleTransport::setTxPowerLevel(esp_power_level_t level)
+{
+    if (static_cast<uint8_t>(level) > 7) return false;
+    configuredTxPower = level;
+    txPowerDbmValue = RidAntennaConfig::bleLevelToDbm(static_cast<uint8_t>(level));
+    if (instance != this) return true;
+    const esp_err_t advErr = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, level);
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, level);
+    return advErr == ESP_OK;
 }
 
 int32_t Esp32RidBleTransport::configure(const uint8_t* data, size_t length)

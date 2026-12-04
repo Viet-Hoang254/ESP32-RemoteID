@@ -12,6 +12,14 @@
 #include "RidLocationEncoder.h"
 #include "RidBasicIdConfig.h"
 #include "RidBasicIdEncoder.h"
+#include "RidSelfIdConfig.h"
+#include "RidAuthConfig.h"
+#include "RidAuthProvider.h"
+#include "RidAntennaConfig.h"
+#if RID_WIFI_BROADCAST_ENABLED
+#include "Esp32RidWifiTransport.h"
+#include "RidWifiBroadcaster.h"
+#endif
 #include "RidTransportDiagnostics.h"
 #include "RidSystemTimeEvidenceDiagnostics.h"
 #if RID_TRANSPORT_DIAGNOSTIC
@@ -137,6 +145,18 @@ void drainTransportDiagnostics()
 #if RID_BLE_LEGACY_ENABLED
 Esp32RidBleTransport ridBleTransport; // Owns the clock borrowed by Pairing below.
 #endif
+#if RID_AUTH_ENABLED
+RidAuthProvider ridAuthProvider(
+    RidAuthConfig::AUTH_TYPE,
+    static_cast<RidAuthSigningMode>(RID_AUTH_SIGNING_MODE),
+    RidAuthConfig::REFRESH_INTERVAL_MS);
+#endif
+#if RID_WIFI_BROADCAST_ENABLED
+Esp32RidWifiTransport ridWifiTransport;
+RidWifiBroadcaster ridWifiBroadcaster(ridWifiTransport, RidBasicIdConfig::identity());
+#endif
+bool ridExtendedInitialized = false;
+uint32_t lastAntennaDiagnosticMs = 0;
 RidSystemPreparation ridSystemPreparation(RidSystemConfig::preparationPolicy());
 #if RID_BLE_LEGACY_ENABLED
 RidSystemLocationPairing ridSystemLocationPairing(ridSystemPreparation.timestampPolicy(),&ridBleTransport);
@@ -533,7 +553,8 @@ void drainRidBleExclusions()
 void printRidBleTiming()
 {
     const RidBleMessageType types[]={RidBleMessageType::LOCATION,RidBleMessageType::BASIC_ID,
-        RidBleMessageType::OPERATOR_ID,RidBleMessageType::SYSTEM};
+        RidBleMessageType::OPERATOR_ID,RidBleMessageType::SYSTEM,
+        RidBleMessageType::SELF_ID,RidBleMessageType::AUTH};
     for(const auto type:types)
     {
         const auto s=ridBleBroadcaster.publicationStats(type);
@@ -630,8 +651,9 @@ void reportRidBle(const RidBleDiagnostic& d)
             if (d.status == 0)
             {
                 const uint8_t* address = ridBleTransport.publicAddress();
-                Serial.printf("[RID BLE] public address=%02X:%02X:%02X:%02X:%02X:%02X legacy ADV_NONCONN_IND LE1M channels=37,38,39 interval=100ms\n",
-                              address[0], address[1], address[2], address[3], address[4], address[5]);
+                Serial.printf("[RID BLE] public address=%02X:%02X:%02X:%02X:%02X:%02X txPower=%ddBm legacy ADV_NONCONN_IND LE1M channels=37,38,39 interval=100ms\n",
+                              address[0], address[1], address[2], address[3], address[4], address[5],
+                              static_cast<int>(ridBleTransport.txPowerDbm()));
                 if (ridBleBroadcaster.operatorIdAvailable())
                     Serial.printf("[RID BLE] Operator ID DEVELOPMENT-ONLY type=%u value=%s\n",
                                   static_cast<unsigned int>(RidOperatorIdConfig::TYPE), RidOperatorIdConfig::VALUE);
@@ -2056,6 +2078,92 @@ void printGpsRawFreshness(uint32_t nowMs)
     Serial.println("======================================");
 }
 
+void initExtendedRidAndAntennaOnce(uint32_t nowMs)
+{
+    if (ridExtendedInitialized)
+    {
+        return;
+    }
+    ridExtendedInitialized = true;
+
+#if RID_AUTH_ENABLED
+    ridAuthProvider.begin();
+#endif
+
+#if RID_BLE_LEGACY_ENABLED
+    if (RidSelfIdConfig::DESCRIPTION[0] != '\0')
+    {
+        ridBleBroadcaster.setSelfId(RidSelfIdConfig::DESC_TYPE, RidSelfIdConfig::DESCRIPTION);
+    }
+#if RID_AUTH_ENABLED
+    ridBleBroadcaster.setAuthSource(&ridAuthProvider);
+#endif
+#endif
+
+#if RID_WIFI_BROADCAST_ENABLED
+#if RID_BLE_LEGACY_ENABLED
+    if (RidOperatorIdConfig::VALUE[0] != '\0')
+    {
+        ridWifiBroadcaster.setOperatorId(RidOperatorIdConfig::TYPE, RidOperatorIdConfig::VALUE);
+    }
+#endif
+    if (RidSelfIdConfig::DESCRIPTION[0] != '\0')
+    {
+        ridWifiBroadcaster.setSelfId(RidSelfIdConfig::DESC_TYPE, RidSelfIdConfig::DESCRIPTION);
+    }
+#if RID_AUTH_ENABLED
+    ridWifiBroadcaster.setAuthSource(&ridAuthProvider);
+#endif
+    const bool wifiOk = ridWifiBroadcaster.begin(nowMs);
+    const auto wd = ridWifiBroadcaster.diagnostics();
+    Serial.printf("[RID ANTENNA WIFI] init=%s step=%s ch=%u txPower=%.2fdBm mac=%02X:%02X:%02X:%02X:%02X:%02X ssid=%s beacon=%s nan=%s\n",
+                  wifiOk ? "OK" : "FAILED",
+                  ridWifiTransport.initializationStep(),
+                  static_cast<unsigned>(wd.channel),
+                  static_cast<double>(wd.txPowerQuarterDbm) * 0.25,
+                  wd.mac[0], wd.mac[1], wd.mac[2], wd.mac[3], wd.mac[4], wd.mac[5],
+                  wd.ssid,
+                  wd.beaconEnabled ? "ON" : "OFF",
+                  wd.nanEnabled ? "ON" : "OFF");
+#else
+    (void)nowMs;
+#endif
+}
+
+void printAntennaAndAuthDiagnostics()
+{
+#if RID_ANTENNA_DIAGNOSTIC
+#if RID_AUTH_ENABLED
+    const auto as = ridAuthProvider.status();
+    Serial.printf("[RID AUTH] ready=%s algo=%s type=%u len=%u pages=%u page=%u gen=%lu ts=%lu\n",
+                  as.signatureReady ? "YES" : "NO",
+                  as.usingEcdsaHardware ? "ECDSA-P256" : "HMAC-SHA256",
+                  static_cast<unsigned>(as.authType),
+                  static_cast<unsigned>(as.authDataLength),
+                  static_cast<unsigned>(as.pageCount),
+                  static_cast<unsigned>(as.currentPageIndex),
+                  static_cast<unsigned long>(as.signatureGeneration),
+                  static_cast<unsigned long>(as.astmTimestamp));
+#endif
+#if RID_WIFI_BROADCAST_ENABLED
+    const auto wd = ridWifiBroadcaster.diagnostics();
+    Serial.printf("[RID ANTENNA] ble_tx=%ddBm wifi_ch=%u wifi_tx=%.2fdBm pack_msgs=%u beacon_tx=%lu nan_sync=%lu nan_act=%lu err=%lu\n",
+#if RID_BLE_LEGACY_ENABLED
+                  static_cast<int>(ridBleTransport.txPowerDbm()),
+#else
+                  0,
+#endif
+                  static_cast<unsigned>(wd.channel),
+                  static_cast<double>(wd.txPowerQuarterDbm) * 0.25,
+                  static_cast<unsigned>(wd.lastPackMessageCount),
+                  static_cast<unsigned long>(wd.beaconTxCount),
+                  static_cast<unsigned long>(wd.nanSyncTxCount),
+                  static_cast<unsigned long>(wd.nanActionTxCount),
+                  static_cast<unsigned long>(wd.txErrorCount));
+#endif
+#endif
+}
+
 //========================================
 //VOID_SETUP
 //========================================
@@ -2262,6 +2370,7 @@ ridTransportDiagnostics.guard(freshnessNowMs,outgoingLocationGuard,l4Operands);
 ridLocationL4.guard(freshnessNowMs, outgoingLocationGuard, l4Operands);
 #endif
 ridSystemLocationPairing.update(ridSystemPreparation, droneState, outgoingLocationGuard, freshnessNowMs);
+initExtendedRidAndAntennaOnce(freshnessNowMs);
 RidBleLocationContext locationContext;
 locationContext.available = true;
 locationContext.location = mavlinkAdapter.locationApplicability();
@@ -2269,6 +2378,19 @@ locationContext.continuity = ridSystemLocationPairing.applicabilityContext();
 locationContext.utcQuarantined = mavlinkAdapter.locationUtcQuarantinedForDiagnostics();
 locationContext.ageMonitor = &ridLocationAgeMonitor;
 ridBleBroadcaster.update(freshnessNowMs, droneState, outgoingLocationGuard, &locationContext, &systemBleContext);
+#if RID_WIFI_BROADCAST_ENABLED
+{
+    const auto sysEval = ridBleBroadcaster.systemEvaluation();
+    const auto* sysCand = ridBleBroadcaster.selectedSystemForDiagnostics();
+    const uint8_t* sysPkt = (sysEval.transmissionAuthorized && sysCand != nullptr) ? sysCand->systemPacket : nullptr;
+    ridWifiBroadcaster.update(freshnessNowMs, droneState, outgoingLocationGuard, sysPkt, sysEval.transmissionAuthorized);
+}
+#endif
+if (static_cast<uint32_t>(freshnessNowMs - lastAntennaDiagnosticMs) >= 5000)
+{
+    lastAntennaDiagnosticMs = freshnessNowMs;
+    printAntennaAndAuthDiagnostics();
+}
 if (static_cast<uint32_t>(freshnessNowMs - lastRidBleSummaryMs) >= 5000)
 {
     lastRidBleSummaryMs = freshnessNowMs;
