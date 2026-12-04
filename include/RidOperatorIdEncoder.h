@@ -6,8 +6,7 @@
 
 enum class RidOperatorIdType : uint8_t
 {
-    CAA_ASSIGNED = 0,
-    EU_UAS_OPERATOR_ID = 1
+    OPERATOR_ID = 0
 };
 
 
