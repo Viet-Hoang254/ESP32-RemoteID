@@ -12,6 +12,7 @@
 #include "RidLocationEncoder.h"
 #include "RidBasicIdConfig.h"
 #include "RidBasicIdEncoder.h"
+#include "RidOperatorIdConfig.h"
 #include "RidSelfIdConfig.h"
 #include "RidAuthConfig.h"
 #include "RidAuthProvider.h"
@@ -39,7 +40,6 @@ static_assert(RID_UART_RX_BUFFER_4096_EXPERIMENT == 0 || RID_UART_RX_BUFFER_4096
 #endif
 #if RID_BLE_LEGACY_ENABLED
 #include "Esp32RidBleTransport.h"
-#include "RidOperatorIdConfig.h"
 #if RID_LOCATION_L4_DIAGNOSTIC
 #include "RidLocationL4Diagnostics.h"
 #endif
@@ -2101,12 +2101,10 @@ void initExtendedRidAndAntennaOnce(uint32_t nowMs)
 #endif
 
 #if RID_WIFI_BROADCAST_ENABLED
-#if RID_BLE_LEGACY_ENABLED
     if (RidOperatorIdConfig::VALUE[0] != '\0')
     {
         ridWifiBroadcaster.setOperatorId(RidOperatorIdConfig::TYPE, RidOperatorIdConfig::VALUE);
     }
-#endif
     if (RidSelfIdConfig::DESCRIPTION[0] != '\0')
     {
         ridWifiBroadcaster.setSelfId(RidSelfIdConfig::DESC_TYPE, RidSelfIdConfig::DESCRIPTION);
@@ -2221,9 +2219,15 @@ void loop()
     ridTransportDiagnostics.uartService(millis());
     ridTransportDiagnostics.availableBeforeDrain(static_cast<uint32_t>(FCSerial.available()));
 #endif
+#if defined(RID_USB_MAVLINK_INPUT) && RID_USB_MAVLINK_INPUT
+    while (FCSerial.available() > 0 || Serial.available() > 0)
+    {
+        uint8_t c = (FCSerial.available() > 0) ? FCSerial.read() : Serial.read();
+#else
     while (FCSerial.available() > 0)
     {
         uint8_t c = FCSerial.read();
+#endif
 
         byteCount++;
 

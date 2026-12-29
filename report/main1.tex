@@ -1,0 +1,611 @@
+\documentclass[12pt,a4paper]{report}
+% ================== THÔNG TIN LUẬN VĂN ==================
+\newcommand{\TenTruong}{ĐẠI HỌC QUỐC GIA TP.HCM}
+\newcommand{\TenTruongCon}{TRƯỜNG ĐẠI HỌC BÁCH KHOA}
+\newcommand{\TenKhoa}{KHOA KHOA HỌC VÀ KĨ THUẬT MÁY TÍNH}
+\newcommand{\Nganh}{KỸ THUẬT MÁY TÍNH}
+\newcommand{\HoiDong}{Kỹ thuật Máy tính}
+\newcommand{\LoaiBaoCao}{ĐỒ ÁN MÔN HỌC KỸ THUẬT MÁY TÍNH}
+\newcommand{\Giaidoan}{GIAI ĐOẠN 1}
+\newcommand{\NamHoc}{NĂM HỌC 2026 -- 2027}
+
+% Tên luận văn tiếng Việt / tiếng Anh
+\newcommand{\TenLuanVanVN}{THIẾT KẾ VÀ HIỆN THỰC THIẾT BỊ NHẬN DẠNG TỪ XA (REMOTE ID) CHO MÁY BAY KHÔNG NGƯỜI LÁI DỰA TRÊN DỮ LIỆU TỪ FLIGHT CONTROLLER}
+
+% Giảng viên hướng dẫn
+\newcommand{\GVHD}{TS. LÊ TRỌNG NHÂN}
+% Sinh viên
+\newcommand{\SVMot}{TRẦN VIỆT HOÀNG}
+\newcommand{\MSSVMot}{2211122}
+
+% Thời gian, địa điểm bảo vệ
+\newcommand{\DiaDiem}{TP. Hồ Chí Minh}
+\newcommand{\ThoiGianBaoCao}{Tháng 12/2026}
+
+% Footer
+\newcommand{\FooterTitle}{Đồ án môn học kỹ thuật máy tính}
+\newcommand{\AcademicYear}{Năm học 2026 -- 2027}
+% ================== GÓI LỆNH ==================
+\usepackage{vntex}
+\usepackage{enumitem}
+\usepackage{pdfpages}
+\usepackage[vietnamese]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}[ptm]
+%\usepackage[utf8]{inputenc}
+%\usepackage[francais]{babel}
+\usepackage{a4wide,amssymb,epsfig,latexsym,array,hhline,fancyhdr}
+\usepackage[normalem]{ulem}
+%\usepackage{soul}
+\usepackage{cite}
+\usepackage[makeroom]{cancel}
+\usepackage{amsmath}
+\usepackage{amsthm}
+\usepackage{multicol,longtable,amscd}
+\usepackage{diagbox}%Make diagonal lines in tables
+\usepackage{booktabs}
+\usepackage{alltt}
+\usepackage[framemethod=tikz]{mdframed}% For highlighting paragraph backgrounds
+\usepackage{caption,subcaption,tabularx}
+\captionsetup[figure]{skip=20pt} 
+%\usepackage[newfloat]{minted}
+\usepackage{lastpage}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+%\usepackage{enumerate}
+\usepackage{color}
+\usepackage{graphicx}							% Standard graphics package
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{rotating}
+\usepackage{float} % để dùng [H]
+\usepackage{geometry}
+\usepackage{setspace}
+\usepackage{epsfig}
+\usepackage{tikz}
+\usepackage{indentfirst}
+\usepackage{url}
+\usepackage{xurl}
+\usepackage[unicode,hidelinks,breaklinks=true]{hyperref}
+\setlength{\parindent}{1.5em}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, calc, fit,
+                backgrounds, decorations.pathmorphing, snakes}
+% ---------------------------------------------------------
+% Styles chung cho tat ca flowchart
+% ---------------------------------------------------------
+\tikzset{
+  startstop/.style = {
+    rectangle, rounded corners=8pt,
+    minimum width=2.5cm, minimum height=0.7cm,
+    text centered, draw=black, thick, fill=red!15,
+    font=\small\bfseries
+  },
+  process/.style = {
+    rectangle,
+    minimum width=3cm, minimum height=0.9cm,
+    text centered, draw=black, thick, fill=blue!10,
+    font=\small
+  },
+  decision/.style = {
+    diamond, aspect=2.5,
+    minimum width=2.5cm, minimum height=0.5cm,
+    text centered, draw=black, thick, fill=orange!20,
+    font=\footnotesize
+  },
+  action/.style = {
+    rectangle,
+    minimum width=3cm, minimum height=0.8cm,
+    text centered, draw=black, thick, fill=green!15,
+    font=\footnotesize
+  },
+  data/.style = {
+    trapezium, trapezium left angle=70, trapezium right angle=110,
+    minimum width=2.5cm, minimum height=0.7cm,
+    text centered, draw=black, thick, fill=yellow!20,
+    font=\footnotesize
+  },
+  arrow/.style = {->, >=Stealth, thick},
+  darrow/.style = {->, >=Stealth, thick, densely dashed}
+}
+\hypersetup{
+    urlcolor=blue,
+    linkcolor=black,
+    citecolor=black,
+    colorlinks=true
+} 
+\usepackage{listings}
+\onehalfspacing
+%\usepackage{pstcol} 								% PSTricks with the standard color package
+\newcounter{analysisA}
+\setcounter{analysisA}{0}
+\newcounter{subanalysisA}
+\setcounter{subanalysisA}{0}
+\renewcommand{\theanalysisA}{\alph{analysisA}}
+\renewcommand{\thesubanalysisA}{\alph{analysisA}.\arabic{subanalysisA}}
+\usepackage[normalem]{ulem}
+
+% ================== ĐỊNH NGHĨA MÔI TRƯỜNG ĐỊNH LÝ ==================
+\newtheorem{theorem}{{\bf Định lý}}
+\newtheorem{property}{{\bf Tính chất}}
+\newtheorem{proposition}{{\bf Mệnh đề}}
+\newtheorem{corollary}[proposition]{{\bf Hệ quả}}
+\newtheorem{lemma}[proposition]{{\bf Bổ đề}}
+\theoremstyle{definition}
+\newtheorem{exer}{Bài toán}
+
+% ================== LAYOUT TRANG ==================
+\def\thesislayout{	% A4: 210 × 297
+	\geometry{
+		a4paper,
+    left=3cm,
+    right=2cm,
+    top=2cm,
+    bottom=2cm
+	}
+}
+\def\thesisheadlayout{	% A4: 210 × 297
+	\geometry{
+		a4paper,
+		total={160mm,240mm},  % fix over page
+		left=30mm,
+		top=10mm,
+	}
+}
+\thesislayout
+
+% ================== CẤU HÌNH LISTINGS (CODE) ==================
+\lstset{
+language=C++,
+basicstyle=\footnotesize\ttfamily,
+commentstyle=\ttfamily\color{gray},
+keywordstyle=\bfseries\color{blue!70!black},
+stringstyle=\color{green!40!black},
+numbers=left,
+numberstyle=\ttfamily\color{gray}\footnotesize,
+stepnumber=1,
+numbersep=6pt,
+backgroundcolor=\color{gray!5},
+showspaces=false,
+showstringspaces=false,
+showtabs=false,
+frame=single,
+tabsize=2,
+captionpos=b,
+breaklines=true,
+breakatwhitespace=false,
+columns=fullflexible
+}
+\renewcommand{\lstlistingname}{Đoạn mã}
+
+\usepackage{fancyhdr}
+% ================== HEADER / FOOTER LUẬN VĂN ==================
+\setlength{\headheight}{40pt}
+%\pagestyle{fancy}
+\fancyhead{} % clear all header fields
+\fancyhead[L]{
+ \begin{tabular}{rl}
+    \begin{picture}(25,15)(0,0)
+    \put(0,-8){\includegraphics[width=10mm, height=10mm]{Images/hcmut.png}}
+   \end{picture}&
+	\begin{tabular}{l}
+		\textbf{Trường ĐH Bách Khoa - ĐHQG TP.HCM}\\
+		\textbf{Khoa Khoa Học \& Kỹ Thuật Máy Tính}
+	\end{tabular} 	
+ \end{tabular}
+}
+
+\fancyfoot{} % clear all footer fields
+
+\fancyfoot[L]{\scriptsize \FooterTitle\\[2pt]\scriptsize \AcademicYear}
+\fancyfoot[R]{\scriptsize  Trang~\thepage/\pageref{LastPage}}
+
+\renewcommand{\headrulewidth}{0.3pt}
+\renewcommand{\footrulewidth}{0.3pt}
+
+
+% ================== CẤU HÌNH MỤC LỤC VÀ CẤP ĐỀ MỤC ==================
+\setcounter{secnumdepth}{4}
+\setcounter{tocdepth}{3}
+\makeatletter
+\newcounter {subsubsubsection}[subsubsection]
+\renewcommand\thesubsubsubsection{\thesubsubsection .\@alph\c@subsubsubsection}
+\newcommand\subsubsubsection{\@startsection{subsubsubsection}{4}{\z@}%
+                                     {-3.25ex\@plus -1ex \@minus -.2ex}%
+                                     {1.5ex \@plus .2ex}%
+                                     {\normalfont\normalsize\bfseries}}
+\newcommand*\l@subsubsubsection{\@dottedtocline{3}{10.0em}{4.1em}}
+\newcommand*{\subsubsubsectionmark}[1]{}
+\makeatother
+
+\everymath{\color{black}}%make in-line maths symbols blue to read/check easily
+
+\sloppy
+\captionsetup[figure]{labelfont={small,bf},textfont={small,it},belowskip=2pt,aboveskip=8pt}
+\captionsetup[table]{labelfont={small,bf},textfont={small,it},belowskip=-1pt,aboveskip=7pt}
+\setlength{\floatsep}{5pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{5pt plus 2pt minus 2pt}
+\setlength{\intextsep}{10pt plus 2pt minus 2pt}
+
+\thesislayout
+
+\newcommand{\headerseparator}{%
+  \vspace{-0.7cm}
+  \begin{center}
+    \noindent\makebox[0.75\textwidth]{%
+      % đường bên trái: rộng 35% textwidth, dày 0.9pt
+      \rule[0.6ex]{0.35\textwidth}{0.9pt}%
+      \hspace{1ex}%
+      {\Large\bfseries *}%
+      \hspace{1ex}%
+      % đường bên phải: rộng 35% textwidth, dày 0.9pt
+      \rule[0.6ex]{0.35\textwidth}{0.9pt}%
+    }%
+  \end{center}
+  \vspace{0.4cm}
+}
+% ================== BẮT ĐẦU TÀI LIỆU ==================
+\begin{document}
+% ===== LAYOUT RIÊNG CHO TRANG BÌA =====
+\newgeometry{
+    left=3cm,
+    right=2cm,
+    top=3cm,
+    bottom=2.7cm
+}
+% 1. TRANG BÌA (COVER PAGE)
+\begin{titlepage}
+\thispagestyle{empty}    
+\vspace*{-2.5cm} 
+\begin{tikzpicture}[remember picture, overlay]
+  \draw[line width = 4pt] ($(current page.north west) + (0.4in,-0.5in)$) rectangle ($(current page.south east) + (-0.4in,0.5in)$);
+  \draw[line width=1.5pt]
+    ($ (current page.north west) + (0.45in,-0.55in) $)
+    rectangle
+    ($ (current page.south east) + (-0.45in,0.55in) $);
+\end{tikzpicture}
+
+\begin{center}
+{\fontsize{15pt}{18pt}\selectfont\bfseries
+\TenTruong \\[2pt]
+\TenTruongCon \\[2pt]
+\TenKhoa
+}
+\end{center}
+
+
+\begin{figure}[h!]
+\begin{center}
+\includegraphics[width=4cm]{Images/hcmut.png}
+\end{center}
+\end{figure}
+
+\begin{center}
+{\fontsize{15pt}{18pt}\selectfont\bfseries
+BÁO CÁO\\
+\LoaiBaoCao
+}
+%\Large \LoaiBaoCao \\[0.4cm]
+%\textbf{\Large \NamHoc} \\
+\end{center}
+
+\vspace{0.7cm}
+\begin{center}
+{\fontsize{22pt}{26pt}\selectfont\bfseries
+\TenLuanVanVN
+}
+\end{center}
+
+% ===== NGÀNH =====
+\vspace{0.7cm}
+\begin{center}
+{\fontsize{15pt}{18pt}\selectfont Ngành: \Nganh}
+\end{center}
+
+
+
+\vspace{0.8cm}
+% ===== KHỐI HỘI ĐỒNG / GVHD / SVTH Ở GIỮA (BLOCK CENTER, TEXT LEFT) =====
+\begin{center}
+\hspace{-1.5cm}
+\begin{minipage}{0.60\textwidth}
+
+\fontsize{15pt}{18pt}\selectfont
+\raggedright
+
+\begin{tabular}{@{}l@{\hspace{0.6em}}c@{\hspace{0.6em}}l@{}}
+
+% ===== HỘI ĐỒNG VÀ GIẢNG VIÊN =====
+Hội đồng & : & 2L KỸ THUẬT MÁY TÍNH\\[-0.2cm]
+Chủ tịch hội đồng & : &  TS. TRẦN VĂN HOÀI\\[-0.2cm]
+Thư ký hội đồng  & : & ThS. NGUYỄN MINH TÂM\\[-0.2cm]
+Ủy viên hội đồng & : & ThS. NGUYỄN CAO TRÍ\\[-0.2cm]
+Giáo viên hướng dẫn     & : & \GVHD \\[-0.2cm]
+
+% ===== KÝ HIỆU NGĂN CÁCH =====
+\multicolumn{3}{c}{{\large ---o0o---}} \\[0.2cm]
+
+% ===== THÔNG TIN SINH VIÊN =====
+Sinh viên thực hiện & : & \SVMot\,-\,\MSSVMot \\[-0.2cm]
+
+\end{tabular}
+
+\end{minipage}
+\end{center}
+
+\vspace{1.2cm}
+
+% ===== Dòng địa điểm / thời gian ở cuối =====
+\begin{center}
+{\Large \DiaDiem, \ThoiGianBaoCao}
+\end{center}
+
+\end{titlepage}
+% ===== KHÔI PHỤC LAYOUT CHUẨN CHO NỘI DUNG =====
+\restoregeometry
+% ======================================================
+% 2. ĐÁNH SỐ TRANG BẰNG CHỮ LA MÃ CHO PHẦN ĐẦU (i, ii, iii, ...)
+% ======================================================
+\pagenumbering{roman}
+
+% ======================================================
+% 3. LỜI CAM ĐOAN
+% ======================================================
+\chapter*{Lời cam đoan}
+\noindent Em xin cam đoan rằng đề tài này là kết quả của quá trình học tập, nghiên cứu và thực hiện nghiêm túc của bản thân dưới sự hướng dẫn của TS. Lê Trọng Nhân. Toàn bộ nội dung, số liệu, kết quả kiểm thử và hình ảnh trong báo cáo đều phản ánh trung thực quá trình hiện thực mã nguồn và thực nghiệm trên phần cứng; các tài liệu, tiêu chuẩn và mã nguồn tham khảo bên ngoài đều được trích dẫn rõ ràng và đầy đủ theo quy định.
+
+\noindent Trong suốt quá trình thực hiện, em đã tuân thủ nghiêm ngặt các nguyên tắc đạo đức trong nghiên cứu khoa học; không sao chép, sử dụng trái phép hay làm sai lệch bất kỳ nội dung nào từ công trình nghiên cứu của người khác. Các thành phần tích hợp từ kho mã nguồn chung của nhóm phát triển (\texttt{upstream}) đều được ghi nhận minh bạch tại Phụ lục~\ref{appendix:responsibility}.
+
+\noindent Em xin chịu hoàn toàn trách nhiệm về tính trung thực và hợp pháp của nội dung báo cáo này trước hội đồng đánh giá và nhà trường.
+
+\vspace{1cm}
+\begin{flushright}
+\DiaDiem, ngày 17 tháng 12 năm 2026\\[0.8cm]
+\textbf{Sinh viên thực hiện}\\[0.3cm]
+\SVMot
+\end{flushright}
+
+\clearpage
+
+% ======================================================
+% 4. LỜI CẢM ƠN
+% ======================================================
+\chapter*{Lời cảm ơn}
+\noindent Trước hết, em xin gửi lời cảm ơn chân thành và sâu sắc đến thầy hướng dẫn -- Tiến sĩ Lê Trọng Nhân. Thầy không chỉ là người định hướng, truyền đạt kiến thức chuyên môn mà còn luôn đồng hành, động viên và khích lệ em trong suốt quá trình thực hiện đề tài. Những nhận xét, góp ý và sự hỗ trợ tận tình của thầy đã giúp em hiểu rõ hơn bản chất vấn đề, vượt qua khó khăn ban đầu và dần hoàn thiện hệ thống một cách khoa học, hiệu quả. Đối với em, sự chỉ dẫn của thầy không chỉ là kiến thức chuyên môn mà còn là bài học quý giá về tinh thần làm việc, sự kiên nhẫn và kỷ luật trong nghiên cứu.
+
+\noindent Em cũng xin trân trọng cảm ơn toàn thể quý thầy cô Trường Đại học Bách Khoa -- Đại học Quốc gia TP.HCM, đặc biệt là các thầy cô trong Khoa Khoa học và Kỹ thuật Máy tính. Nhờ sự tận tụy giảng dạy của quý thầy cô trong suốt những năm học vừa qua, em đã được trang bị nền tảng kiến thức vững chắc, từ cơ bản đến chuyên sâu, giúp em có đủ năng lực tiếp cận và giải quyết những vấn đề thực tế trong lĩnh vực công nghệ thông tin và hệ thống nhúng.
+
+\noindent Do hạn chế về kinh nghiệm thực tiễn và thời gian thực hiện, đồ án khó tránh khỏi những thiếu sót. Em rất mong nhận được sự thông cảm, chỉ dẫn và góp ý từ quý thầy cô để đề tài ngày càng hoàn thiện hơn trong những giai đoạn tiếp theo.
+
+\noindent Một lần nữa, em xin kính chúc quý thầy cô nhiều sức khỏe, giữ vững ngọn lửa đam mê với nghề giáo và tiếp tục truyền cảm hứng cho các thế hệ sinh viên sau này. Em xin trân trọng cảm ơn.
+\clearpage
+
+% ======================================================
+% 5. TÓM TẮT (ABSTRACT TIẾNG VIỆT/ANH)
+% ======================================================
+\chapter*{Tóm tắt}
+% --- Tóm tắt luận văn bằng tiếng Việt ---
+\noindent Sự gia tăng nhanh chóng của các phương tiện bay không người lái (UAV) tại không gian tầng thấp (Very Low Level -- VLL) đặt ra thách thức lớn về an toàn hàng không và an ninh vùng trời. Nhận dạng từ xa phát sóng (Broadcast Remote ID -- RID) được FAA, EASA và ASTM International chuẩn hóa nhằm đóng vai trò như ``biển số xe điện tử'', cho phép cộng đồng và cơ quan chức năng giám sát phương tiện theo thời gian thực.
+
+\noindent Đồ án này tập trung nghiên cứu, thiết kế và hiện thực một mô-đun Broadcast Remote ID độc lập, chi phí thấp trên nền tảng vi điều khiển ESP32 (M5StickC Plus, chip ESP32-PICO-D4), giao tiếp với Flight Controller (Pixhawk / ArduPilot) qua giao thức MAVLink v2 UART. Các kết quả và đóng góp chính bao gồm:
+\begin{itemize}
+    \item \textbf{Kiến trúc firmware phân lớp và kiểm định dữ liệu thời gian thực:} Xây dựng lớp đệm chuẩn hóa \texttt{DroneStateV1} kết hợp bộ chuyển đổi \texttt{MavlinkAdapter} cùng các mô-đun giám sát độ tuổi mẫu vị trí (\texttt{RidLocationAgeMonitor}), chốt điểm cất cánh (\texttt{RidTakeoffSnapshot}), chứng cứ thời gian UTC (\texttt{RidUtcEvidence}), cổng kiểm soát timestamp (\texttt{RidSystemTimestampGate}) và ghép cặp vị trí (\texttt{RidSystemLocationPairing}).
+    \item \textbf{Đầy đủ bộ 6 bản tin ASTM F3411-22a và Message Pack:} Hiện thực bộ mã hóa 25~byte cho \textit{Basic ID} (\texttt{0x0}), \textit{Location/Vector} (\texttt{0x1}), \textit{Authentication} đa trang (\texttt{0x2}, ký số thực tế bằng ECDSA P-256 qua \texttt{mbedtls} trên ESP32 và HMAC-SHA256 trên host/ESP32, bảo toàn bộ đếm theo yêu cầu BUR0060), \textit{Self-ID} (\texttt{0x3}), \textit{System} (\texttt{0x4}), \textit{Operator ID} (\texttt{0x5}) và \textit{Message Pack} (\texttt{0xF}, gom 1--9 bản tin).
+    \item \textbf{Phát sóng kép 2,4~GHz (Dual-Radio BLE + Wi-Fi):} Triển khai tầng vô tuyến BLE 4.x Legacy (\texttt{ADV\_NONCONN\_IND}, công suất +9~dBm) và Wi-Fi Beacon / Wi-Fi NAN (\texttt{esp\_wifi\_80211\_tx}, kênh~6) chạy song song với cơ chế cộng sinh phần mềm (coexistence) và chế độ \texttt{WIFI\_PS\_MIN\_MODEM}.
+    \item \textbf{Kiểm chứng toàn diện:} Vượt qua 34/34 bộ kiểm thử tự động trên host đối chiếu bit-exact với \textit{OpenDroneID Core C}; biên dịch thành công trên PlatformIO (\texttt{huge\_app.csv}, RAM~22,1\%, Flash~48,0\%); đồng thời kiểm thử phần cứng thực tế (HIL) trên M5StickC Plus qua cả hai giao diện UART2 (cầu CP2102 rời) và USB--UART0 tích hợp (\texttt{RID\_USB\_MAVLINK\_INPUT=1}), đạt độ trễ nhận 6~ms, 0 lỗi truyền khung trên cả BLE và Wi-Fi, và thu nhận thành công trên ứng dụng \textit{Drone Scanner}.
+\end{itemize}
+
+\noindent \textbf{Từ khóa:} Remote ID, UAV, Drone, ASTM F3411-22a, ESP32, MAVLink v2, M5StickC Plus, BLE Legacy, Wi-Fi Beacon, Wi-Fi NAN, ECDSA P-256.
+\clearpage
+
+% ======================================================
+% 6. MỤC LỤC, DANH MỤC HÌNH/BẢNG
+% ======================================================
+\tableofcontents
+\clearpage
+
+\listoffigures
+\clearpage
+
+\listoftables
+\clearpage
+
+% ======================================================
+% 7. DANH MỤC CÁC CHỮ VIẾT TẮT (NẾU CÓ)
+% ======================================================
+\chapter*{Danh mục các chữ viết tắt}
+\begin{description}[leftmargin=3.2cm,style=nextline]
+  \item[AGL] Above Ground Level -- Độ cao so với mặt đất
+  \item[ASTM] American Society for Testing and Materials -- Hiệp hội Thử nghiệm và Vật liệu Hoa Kỳ
+  \item[BLE] Bluetooth Low Energy -- Bluetooth năng lượng thấp (Bluetooth 4.x Legacy)
+  \item[CAA] Civil Aviation Authority -- Cơ quan Hàng không Dân dụng
+  \item[CRC] Cyclic Redundancy Check -- Mã kiểm tra dư vòng
+  \item[EASA] European Union Aviation Safety Agency -- Cơ quan An toàn Hàng không Châu Âu
+  \item[ECDSA] Elliptic Curve Digital Signature Algorithm -- Thuật toán chữ ký số đường cong Elliptic
+  \item[FAA] Federal Aviation Administration -- Cục Hàng không Liên bang Hoa Kỳ
+  \item[FC] Flight Controller -- Bộ điều khiển bay
+  \item[GAP] Generic Access Profile -- Hồ sơ truy cập chung (BLE)
+  \item[GNSS] Global Navigation Satellite System -- Hệ thống vệ tinh định vị toàn cầu
+  \item[GPI] \texttt{GLOBAL\_POSITION\_INT} -- Bản tin vị trí toàn cầu trong MAVLink
+  \item[HAE] Height Above Ellipsoid -- Độ cao so với mặt elipsoid WGS84
+  \item[HMAC] Hash-based Message Authentication Code -- Mã xác thực thông điệp dựa trên hàm băm
+  \item[ICAO] International Civil Aviation Organization -- Tổ chức Hàng không Dân dụng Quốc tế
+  \item[IE] Information Element -- Trường thông tin trong khung IEEE 802.11
+  \item[MAVLink] Micro Air Vehicle Link -- Giao thức truyền thông cho phương tiện bay siêu nhỏ
+  \item[MSL] Mean Sea Level -- Mực nước biển trung bình
+  \item[NAN] Neighbor Awareness Networking -- Mạng nhận biết lân cận (Wi-Fi Aware)
+  \item[NED] North-East-Down -- Hệ tọa độ Bắc -- Đông -- Xuống
+  \item[OUI] Organizationally Unique Identifier -- Mã định danh tổ chức duy nhất
+  \item[RID] Remote Identification -- Nhận dạng từ xa
+  \item[SITL] Software In The Loop -- Mô phỏng phần mềm trong vòng lặp
+  \item[UART] Universal Asynchronous Receiver-Transmitter -- Bộ truyền nhận nối tiếp bất đồng bộ
+  \item[UAS / UAV] Unmanned Aircraft System / Unmanned Aerial Vehicle -- Hệ thống / Phương tiện bay không người lái
+  \item[UTC] Coordinated Universal Time -- Giờ phối hợp quốc tế
+  \item[UTM] UAS Traffic Management -- Hệ thống quản lý không lưu UAV
+  \item[VLL] Very Low Level -- Vùng trời tầm rất thấp
+\end{description}
+
+\clearpage 
+% ======================================================
+% 8. CẤU TRÚC LUẬN VĂN
+% ======================================================
+\clearpage
+\phantomsection
+\addcontentsline{toc}{chapter}{Cấu trúc đồ án}
+\thispagestyle{plain}
+
+\noindent\rule{\textwidth}{0.4pt}
+
+\vspace{0.4cm}
+\begin{center}
+{\Large\bfseries Cấu trúc đồ án}
+\end{center}
+\vspace{0.1cm}
+
+\noindent Đồ án được chia thành 7 chương, mỗi chương trình bày những nội dung khác nhau xoay quanh kiến thức, công cụ và kết quả nghiên cứu. Mục đích của báo cáo là giúp người đọc hiểu rõ hơn về các công nghệ, các bước đã thực hiện và phát triển, cũng như là đánh giá quá trình triển khai hệ thống.
+
+\vspace{0.1cm}
+
+\begin{center}
+\textbf{Chương 1: Giới thiệu}
+\end{center}
+\indent
+Trình bày bối cảnh, động lực nghiên cứu bài toán Broadcast Remote ID cho UAV, mục tiêu, đối tượng, phạm vi, phương pháp nghiên cứu và kế hoạch/tiến độ triển khai thực tế của đề tài.
+
+\vspace{0.1cm}
+
+\begin{center}
+\textbf{Chương 2: Các nghiên cứu liên quan}
+\end{center}
+\indent
+Khảo sát khung pháp lý và các tiêu chuẩn quốc tế (FAA, EASA, ASTM F3411-22a, ASD-STAN), đồng thời so sánh các giải pháp thương mại và mã nguồn mở hiện hữu nhằm xác định khoảng trống công nghệ và đóng góp của đề tài.
+
+\vspace{0.1cm}
+
+\begin{center}
+\textbf{Chương 3: Cơ sở lý thuyết và công nghệ}
+\end{center}
+\indent
+Trình bày kiến thức nền tảng về Broadcast Remote ID, cấu trúc 6 loại bản tin 25~byte và Message Pack theo ASTM F3411-22a, các phương thức phát sóng BLE 4.x Legacy, Wi-Fi Beacon và Wi-Fi NAN, giao thức MAVLink v2 cùng nền tảng phần cứng ESP32 / M5StickC Plus.
+
+\vspace{0.1cm}
+
+\begin{center}
+\textbf{Chương 4: Phân tích và thiết kế hệ thống}
+\end{center}
+\indent
+Phân tích yêu cầu chức năng và phi chức năng, mô tả kiến trúc firmware phân lớp, thiết kế cấu trúc \texttt{DroneStateV1}, cơ chế giám sát độ tuổi dữ liệu và thời gian UTC, thuật toán ký số/phân trang trong \texttt{RidAuthProvider}, tầng lập lịch phát sóng kép và sơ đồ đấu nối phần cứng.
+
+\vspace{0.1cm}
+
+\begin{center}
+\textbf{Chương 5: Hiện thực hệ thống}
+\end{center}
+\indent
+Trình bày môi trường phát triển PlatformIO, cấu trúc tổ chức mã nguồn, chi tiết hiện thực các mô-đun cốt lõi, xử lý cộng sinh RF BLE/Wi-Fi trên ESP-IDF v4.4 và kịch bản giả lập MAVLink v2 (\texttt{tests/mavlink\_sim.py}) phục vụ kiểm thử.
+
+\vspace{0.1cm}
+
+\begin{center}
+\textbf{Chương 6: Kết quả và thảo luận}
+\end{center}
+Trình bày kết quả biên dịch firmware (tài nguyên RAM/Flash), kết quả 34/34 bộ kiểm thử tự động trên host đối chiếu \textit{OpenDroneID Core C}, kết quả kiểm thử thực tế trên phần cứng M5StickC Plus kết hợp CP2102 và phân tích các vấn đề phát sinh (lỗi \texttt{WIFI\_PS\_NONE}, độ trễ ký ECDSA).
+
+\vspace{0.1cm}
+
+\begin{center}
+\textbf{Chương 7: Kết luận và hướng phát triển}
+\end{center}
+\indent
+Tổng kết các kết quả đạt được so với mục tiêu đề ra, nêu rõ các hạn chế còn tồn tại và đề xuất hướng nâng cấp, đo kiểm thực địa cho giai đoạn tiếp theo.
+
+
+\clearpage
+% Bắt đầu lại đánh số trang theo số Ả RẬP (1,2,3,...) cho phần nội dung chính
+\pagenumbering{arabic}
+
+\pagestyle{fancy}        % bật style fancy
+\makeatletter
+\let\ps@plain\ps@fancy   % trang đầu mỗi \chapter cũng dùng cùng header/footer
+\makeatother
+% ======================================================
+% 9. CÁC CHƯƠNG NỘI DUNG CHÍNH
+% ======================================================
+% -------- CHƯƠNG 1 --------
+\chapter{Giới thiệu}
+\input{chap1.tex} 
+
+% -------- CHƯƠNG 2 --------
+\chapter{Các nghiên cứu liên quan}
+\input{chap2.tex}
+
+% -------- CHƯƠNG 3 --------
+\chapter{Cơ sở lý thuyết và công nghệ}
+\input{chap3.tex}
+
+% -------- CHƯƠNG 4 --------
+\chapter{Phân tích và thiết kế hệ thống}
+\input{chap4.tex}
+
+% -------- CHƯƠNG 5 --------
+\chapter{Hiện thực hệ thống}
+\input{chap5.tex}
+
+% -------- CHƯƠNG 6 --------
+\chapter{Kết quả và thảo luận}
+\input{chap6.tex}
+
+% -------- CHƯƠNG 7 --------
+\chapter{Kết luận và hướng phát triển}
+\input{chap7.tex}
+
+% ======================================================
+% 9. TÀI LIỆU THAM KHẢO
+%    - Bạn có thể dùng BibTeX hoặc viết tay
+% ======================================================
+\addcontentsline{toc}{chapter}{Tài liệu tham khảo}
+%\begin{thebibliography}{99}
+\begingroup
+\raggedright
+\sloppy
+\bibliographystyle{IEEEtran}
+\bibliography{TLTK}
+% --- Tài liệu Online ---
+%\bibitem{hunter_ema} 
+%Geoffrey Hunter, ``Exponential Moving Average (EMA) Filters'', Feb. 26, 2014.
+
+%\bibitem{lumispot_tof} 
+%Lumispot Tech, ``TOF (Time of Flight) Definition and Principle'', 2023. [Online]. Available: \url{http://vi.lumispot-tech.com/news/tof-time-of-flight-definition-and-principle/}
+
+% --- Datasheet & Manual ---
+%\bibitem{esp32_ref} 
+%Espressif Systems, \textit{ESP32 Technical Reference Manual}, Version 5.1, 2024.
+
+%\bibitem{tc22_datasheet} 
+%JRT Meter Technology Co., Ltd, \textit{TC22 Series Laser Distance Sensor Datasheet}, 2024.
+
+% --- Sách (Books) ---
+%
+
+%\end{thebibliography}
+
+% ======================================================
+% 10. PHỤ LỤC (NẾU CÓ)
+% ======================================================
+%\appendix
+% Cấu hình để tên chương đổi thành "Phụ lục A", "Phụ lục B"
+%\renewcommand{\chaptername}{Phụ lục}
+%\chapter{Mã nguồn}
+
+% \input{appendix_code.tex}
+\endgroup
+% ==========================================================
+% PHỤ LỤC
+% ==========================================================
+\clearpage
+\appendix
+\renewcommand{\appendixname}{Phụ lục}
+
+\input{appendixA}
+\end{document}
+
+

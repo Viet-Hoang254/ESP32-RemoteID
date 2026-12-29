@@ -1,0 +1,34 @@
+\babel@toc {vietnamese}{}\relax 
+\addvspace {10\p@ }
+\contentsline {table}{\numberline {1.1}{\ignorespaces So sánh các giải pháp Broadcast Remote ID hiện hữu với đề tài}}{3}{table.caption.17}%
+\contentsline {table}{\numberline {1.2}{\ignorespaces Tiến độ triển khai và các cột mốc hợp nhất mã nguồn}}{6}{table.caption.19}%
+\addvspace {10\p@ }
+\contentsline {table}{\numberline {2.1}{\ignorespaces Ánh xạ từ mô-đun / từ khóa đề tài sang nền tảng công nghệ xử lý}}{8}{table.caption.21}%
+\contentsline {table}{\numberline {2.2}{\ignorespaces Các bản tin MAVLink v2 được trích xuất từ Flight Controller}}{9}{table.caption.23}%
+\contentsline {table}{\numberline {2.3}{\ignorespaces Tổng hợp các loại bản tin Remote ID theo ASTM F3411-22a~\cite {ASTM_F3411_22a}}}{10}{table.caption.25}%
+\contentsline {table}{\numberline {2.4}{\ignorespaces Cấu trúc byte của các bản tin Basic ID, Self-ID và Operator ID (25~byte)}}{11}{table.caption.26}%
+\contentsline {table}{\numberline {2.5}{\ignorespaces Cấu trúc chi tiết 25~byte bản tin Location/Vector (\texttt {0x12}, Table~6 ASTM F3411-22a)}}{12}{table.caption.27}%
+\contentsline {table}{\numberline {2.6}{\ignorespaces Cấu trúc phân trang bản tin Authentication (\texttt {0x22}, Table~8 \& 9) với chữ ký ECDSA 64~byte}}{14}{table.caption.29}%
+\contentsline {table}{\numberline {2.7}{\ignorespaces So sánh hai cơ chế ký số được hỗ trợ trong đề tài}}{14}{table.caption.30}%
+\addvspace {10\p@ }
+\contentsline {table}{\numberline {3.1}{\ignorespaces Đặc tả yêu cầu chức năng và phi chức năng của hệ thống Broadcast Remote ID}}{18}{table.caption.34}%
+\contentsline {table}{\numberline {3.2}{\ignorespaces Ma trận tuân thủ các yêu cầu trọng tâm của ASTM F3411-22a}}{19}{table.caption.35}%
+\contentsline {table}{\numberline {3.3}{\ignorespaces Kiến trúc thiết kế và công nghệ hiện thực riêng của từng thiết bị trong hệ thống}}{21}{table.caption.37}%
+\contentsline {table}{\numberline {3.4}{\ignorespaces Bảng đấu nối chân cổng Grove trên M5StickC Plus cho chế độ UART2}}{22}{table.caption.39}%
+\contentsline {table}{\numberline {3.5}{\ignorespaces Ánh xạ dữ liệu từ Flight Controller (MAVLink v2) sang \texttt {DroneStateV1} và ASTM F3411-22a}}{24}{table.caption.41}%
+\addvspace {10\p@ }
+\contentsline {table}{\numberline {4.1}{\ignorespaces Tổng hợp 6 cụm mô-đun mã nguồn, trách nhiệm kiến trúc và phạm vi kiểm thử}}{32}{table.caption.50}%
+\contentsline {table}{\numberline {4.2}{\ignorespaces Tổng hợp các cờ biên dịch chính điều khiển hành vi firmware}}{36}{table.caption.52}%
+\contentsline {table}{\numberline {4.3}{\ignorespaces Cấu hình định danh và xác thực phát triển mặc định trong \texttt {include/Rid*Config.h}}}{37}{table.caption.53}%
+\addvspace {10\p@ }
+\contentsline {table}{\numberline {5.1}{\ignorespaces Kết quả biên dịch và sử dụng tài nguyên thực tế trên M5StickC Plus}}{38}{table.caption.54}%
+\contentsline {table}{\numberline {5.2}{\ignorespaces Tổng hợp các bộ kiểm thử tự động tiêu biểu đối chiếu \textit {OpenDroneID Core C}}}{39}{table.caption.56}%
+\contentsline {table}{\numberline {5.3}{\ignorespaces Thông số vận hành vô tuyến thực tế ghi nhận trên M5StickC Plus tại các mốc thời gian}}{40}{table.caption.57}%
+\contentsline {table}{\numberline {5.4}{\ignorespaces So sánh hai kịch bản kiểm thử HIL đã triển khai trên M5StickC Plus}}{44}{table.caption.63}%
+\contentsline {table}{\numberline {5.5}{\ignorespaces Chuỗi 25~byte hex chuẩn hóa do các bộ mã hóa xuất ra cho bộ cấu hình mặc định}}{46}{table.caption.65}%
+\contentsline {table}{\numberline {5.6}{\ignorespaces Tổng hợp các sự cố thực tế phát sinh và giải pháp khắc phục}}{46}{table.caption.66}%
+\addvspace {10\p@ }
+\addvspace {10\p@ }
+\addvspace {10\p@ }
+\contentsline {table}{\numberline {B.1}{\ignorespaces Danh sách tham số dòng lệnh của \texttt {tests/mavlink\_sim.py}}}{55}{table.caption.69}%
+\contentsline {table}{\numberline {B.2}{\ignorespaces Danh mục 34 bộ kiểm thử tự động trong thư mục \texttt {tests/}}}{56}{table.caption.70}%

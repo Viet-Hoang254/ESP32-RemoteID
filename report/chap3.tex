@@ -1,0 +1,486 @@
+\section{Phân tích yêu cầu hệ thống và ràng buộc tiêu chuẩn}
+\subsection{Yêu cầu chức năng và phi chức năng}
+Dựa trên đặc tả ASTM F3411-22a~\cite{ASTM_F3411_22a} và mục tiêu triển khai thực tế trên UAV cỡ nhỏ, các yêu cầu chức năng (FR) và phi chức năng (NFR) của hệ thống được hệ thống hóa tại Bảng~\ref{tab:req_spec}.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.2}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Đặc tả yêu cầu chức năng và phi chức năng của hệ thống Broadcast Remote ID}
+\label{tab:req_spec}
+\begin{tabularx}{\textwidth}{|>{\centering\arraybackslash}m{1.5cm}|>{\raggedright\arraybackslash}m{3.4cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\textbf{Mã} & \centering\textbf{Nhóm yêu cầu} & \centering\arraybackslash\textbf{Nội dung chi tiết} \\ \hline
+\texttt{FR-01} & Thu nhận telemetry FC & Đọc luồng MAVLink v2 qua UART (115200~bps, 8N1), lọc đúng Flight Controller (\texttt{sysid=1}, \texttt{compid=1}), hỗ trợ cả chế độ gắn UAV (UART2) và chế độ kiểm thử HIL (USB--UART0). \\ \hline
+\texttt{FR-02} & Chuẩn hóa \& Bảo vệ dữ liệu & Chuyển đổi sang \texttt{DroneStateV1}; tự động chặn phát tọa độ/vận tốc khi mẫu vị trí quá hạn ($> 1000$~ms) hoặc có sai lệch đồng hồ âm (\textit{fail-safe}). \\ \hline
+\texttt{FR-03} & Chốt điểm cất cánh & Tự động chốt tọa độ/độ cao cất cánh (\textit{Takeoff Snapshot}) khi UAV chuyển sang \texttt{ARMED} và chỉ cho phép phát \textit{System Message} khi thỏa chính sách chứng cứ UTC. \\ \hline
+\texttt{FR-04} & Mã hóa chuẩn ASTM & Mã hóa đủ 6 bản tin 25~byte (\texttt{0x02}--\texttt{0x52}) và \textit{Message Pack} (\texttt{0xF2}, 1--9 bản tin) đúng từng bit theo ASTM F3411-22a. \\ \hline
+\texttt{FR-05} & Ký số xác thực đa trang & Ký số ECDSA P-256 (64~byte, 4~trang) hoặc HMAC-SHA256 (32~byte, 2~trang), đóng băng tập trang và giữ nguyên \textit{Message Counter} theo \texttt{BUR0060}. \\ \hline
+\texttt{FR-06} & Phát sóng kép 2,4~GHz & Phát đồng thời BLE 4.x Legacy (\texttt{ADV\_NONCONN\_IND}) và Wi-Fi Beacon / NAN (kênh~6) trên một ăng-ten ESP32 duy nhất với độ ổn định dài hạn. \\ \hline
+\texttt{FR-07} & Thu nhận \& Đa UAV & Tín hiệu phát ra phải được ứng dụng di động chuẩn OpenDroneID (như \textit{Drone Scanner}) giải mã đầy đủ và phân tách được khi nhiều UAV bay đồng thời. \\ \hline
+\texttt{NFR-01} & Tách lớp \& Kiểm thử & Lõi mã hóa, kiểm định thời gian và lập lịch độc lập phần cứng để kiểm thử tự động trên host đối chiếu \textit{OpenDroneID Core C}. \\ \hline
+\texttt{NFR-02} & Thời gian thực \& Bộ nhớ & Không cấp phát động heap trong vòng lặp phát sóng nóng; RAM tĩnh $< 50\%$, Flash vừa phân vùng \texttt{huge\_app.csv} (3~MB). \\ \hline
+\texttt{NFR-03} & Độ tin cậy \& An toàn & Mặc định áp dụng chính sách \texttt{STRICT} tắt \textit{System TX} khi chưa có GNSS rời xác thực UTC; xuất log chẩn đoán đầy đủ qua Serial. \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Ma trận tuân thủ tiêu chuẩn ASTM F3411-22a}
+Bảng~\ref{tab:compliance} đối chiếu trực tiếp các yêu cầu kỹ thuật trọng tâm của ASTM F3411-22a với thiết kế hiện tại của hệ thống.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.18}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Ma trận tuân thủ các yêu cầu trọng tâm của ASTM F3411-22a}
+\label{tab:compliance}
+\begin{tabularx}{\textwidth}{|>{\centering\arraybackslash}m{2.25cm}|>{\centering\arraybackslash}m{2.1cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\textbf{Mã yêu cầu} & \textbf{Trạng thái} & \centering\arraybackslash\textbf{Mô tả \& Giải trình thiết kế} \\ \hline
+\texttt{BMG0010/0020} & \textbf{Đạt} & Mọi bản tin đơn dài đúng 25~byte (1~byte header + 24~byte dữ liệu), bảo đảm bằng \texttt{static\_assert} và kiểm thử đối chiếu Core~C. \\ \hline
+\texttt{BUR0010} & \textbf{Đạt*} & Bản tin động \textit{Location/Vector} phát chu kỳ $\approx 535$~ms trên BLE ($\le 1$~s); có $\approx 1{,}0\%$ mẫu vượt nhẹ 1~s khi trùng chu kỳ ký ECDSA đồng bộ (phân tích tại Chương~5). \\ \hline
+\texttt{BUR0020} & \textbf{Đạt} & Bản tin tĩnh (\textit{Basic ID}, \textit{Operator ID}, \textit{Self-ID}) phát chu kỳ $\approx 2{,}14$~s trên BLE ($\le 3$~s) và 200~ms trong Wi-Fi Message Pack. \\ \hline
+\texttt{BUR0030} & \textbf{Mở (OPEN)} & Yêu cầu xác thực độc lập độ tuổi mẫu cảm biến/UTC; hệ thống chủ động giữ \textit{System TX = OFF} do chưa gắn mô-đun GNSS độc lập. \\ \hline
+\texttt{BUR0050} & \textbf{Đạt} & Duy trì \textit{Message Counter} riêng (0--\texttt{0xFF}) cho từng loại bản tin BLE và một bộ đếm chung cho Wi-Fi Message Pack. \\ \hline
+\texttt{BUR0060} & \textbf{Đạt} & Đóng băng tập trang \textit{Authentication} và giữ cố định bộ đếm xuyên suốt các trang $0 \dots N-1$ của cùng một chữ ký. \\ \hline
+\texttt{BWFB0020/0040} & \textbf{Đạt} & Wi-Fi Beacon mang Vendor IE \texttt{0xDD} (OUI \texttt{FA:0B:BC}, type \texttt{0x0D}), chu kỳ 200~ms ($\le 200$~TU) trên kênh xã hội~6. \\ \hline
+\texttt{BWF0070/0080} & \textbf{Đạt} & Wi-Fi NAN Action dùng đúng \textit{Service ID} \texttt{88:69:19:9D:92:09} (SHA-256 của \texttt{"org.opendroneid.remoteid"}). \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Kiến trúc hệ thống gửi -- nhận toàn trình và phân tách thiết bị}
+Một hệ thống Broadcast Remote ID vận hành hoàn chỉnh gồm \textbf{ba nhóm thiết bị/phần mềm độc lập}, mỗi thành phần sở hữu kiến trúc thiết kế và nền tảng công nghệ hiện thực riêng nhưng liên kết chặt chẽ qua hai giao diện chuẩn hóa là \textbf{MAVLink v2 (UART)} và \textbf{ASTM F3411-22a (RF 2,4~GHz)}. Hình~\ref{fig:e2e_blocks} trình bày sơ đồ khối chức năng toàn trình từ nguồn dữ liệu bay, qua thiết bị phát ESP32 đến thiết bị thu và ứng dụng hiển thị di động.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % ---- GROUP A: TELEMETRY SOURCE ----
+  \node[hwbox, font=\scriptsize, text width=3.65cm, minimum height=1.35cm] (fc_real) at (0,1.65) {\textbf{Pixhawk / ArduPilot}\\(Triển khai UAV thật)\\Cảm biến GNSS, Baro, IMU};
+  \node[hwbox, font=\scriptsize, fill=softamber!85, text width=3.65cm, minimum height=1.35cm] (fc_hil) at (0,-1.65) {\textbf{Bộ giả lập HIL}\\(\texttt{tests/mavlink\_sim.py})\\Quỹ đạo tròn, UTC thực};
+  \begin{scope}[on background layer]
+    \node[groupbox, fill=softamber!25, fit=(fc_real)(fc_hil), inner sep=8pt, label={[font=\scriptsize\bfseries, text=brown!70!black]above:(A) Nguồn Telemetry UAV}] (grpA) {};
+  \end{scope}
+
+  % ---- GROUP B: ESP32 TRANSMITTER ----
+  \node[process, font=\scriptsize, text width=3.1cm, minimum height=1.25cm] (tx_in) at (5.15,2.35) {\textbf{Thu nhận UART}\\UART2 (G33) / USB0\\MAVLink v2 Parser};
+  \node[data, font=\scriptsize, text width=3.1cm, minimum height=1.25cm] (tx_chk) at (5.15,0.0) {\textbf{Kiểm định an toàn}\\Age Monitor, Takeoff\\FSM \& UTC Gate};
+  \node[secbox, font=\scriptsize, text width=3.1cm, minimum height=1.25cm] (tx_enc) at (5.15,-2.35) {\textbf{Mã hóa \& Ký số}\\6 Codec ASTM + Pack\\ECDSA P-256 / HMAC};
+
+  \node[action, font=\scriptsize, text width=3.1cm, minimum height=1.75cm] (tx_ble) at (9.15,1.45) {\textbf{Tầng phát BLE}\\RidBleBroadcaster\\Bluedroid Legacy\\(+9 dBm, Ch 37--39)};
+  \node[action, font=\scriptsize, text width=3.1cm, minimum height=1.75cm] (tx_wifi) at (9.15,-1.45) {\textbf{Tầng phát Wi-Fi}\\RidWifiBroadcaster\\Beacon + NAN Action\\(Kênh 6, 17,75 dBm)};
+
+  \begin{scope}[on background layer]
+    \node[groupbox, fill=softblue!22, fit=(tx_in)(tx_chk)(tx_enc)(tx_ble)(tx_wifi), inner sep=9pt, label={[font=\scriptsize\bfseries, text=hcmutblue]above:(B) Thiết bị phần cứng phát -- M5StickC Plus (ESP32-PICO-D4)}] (grpB) {};
+  \end{scope}
+
+  % ---- GROUP C: RECEIVER & MOBILE APP ----
+  \node[appbox, font=\scriptsize, text width=3.6cm, minimum height=1.25cm] (rx_radio) at (14.4,2.35) {\textbf{Radio BLE / Wi-Fi}\\Android HAL Scanners\\Lọc UUID \texttt{0xFFFA} / OUI};
+  \node[appbox, font=\scriptsize, text width=3.6cm, minimum height=1.25cm] (rx_dec) at (14.4,0.0) {\textbf{OpenDroneID Parser}\\Giải mã 25 B \& Pack\\Ghép trang Auth \& Counter};
+  \node[appbox, font=\scriptsize, text width=3.6cm, minimum height=1.25cm] (rx_ui) at (14.4,-2.35) {\textbf{Ứng dụng giám sát}\\Quản lý phiên đa UAV\\Bản đồ \& Chi tiết (\textit{Drone Scanner})};
+
+  \begin{scope}[on background layer]
+    \node[groupbox, fill=softteal!25, fit=(rx_radio)(rx_dec)(rx_ui), inner sep=9pt, label={[font=\scriptsize\bfseries, text=teal!75!black]above:(C) Thiết bị thu \& Ứng dụng phần mềm (Android)}] (grpC) {};
+  \end{scope}
+
+  % Connections
+  \draw[arrow] (fc_real.east) -- ++(0.45,0) |- (tx_in.west);
+  \draw[arrow] (fc_hil.east) -- ++(0.45,0) |- node[pos=0.75, below, font=\tiny]{UART 115200} (tx_in.south west);
+  \draw[arrow] (tx_in) -- (tx_chk);
+  \draw[arrow] (tx_chk) -- (tx_enc);
+  \draw[arrow] (tx_enc.east) -- ++(0.35,0) |- (tx_ble.west);
+  \draw[arrow] (tx_enc.east) -- ++(0.35,0) |- (tx_wifi.west);
+  \draw[arrow, draw=green!50!black, line width=1.1pt] (tx_ble.east) -- ++(0.55,0) |- node[pos=0.25, above, font=\tiny, text=green!45!black]{BLE} (rx_radio.west);
+  \draw[arrow, draw=hcmutblue, line width=1.1pt] (tx_wifi.east) -- ++(0.55,0) |- node[pos=0.25, below, font=\tiny, text=hcmutblue]{Wi-Fi} (rx_radio.south west);
+  \draw[arrow] (rx_radio) -- (rx_dec);
+  \draw[arrow] (rx_dec) -- (rx_ui);
+\end{tikzpicture}%
+}
+\caption{Sơ đồ khối chức năng tổng thể gửi -- nhận của hệ thống Broadcast Remote ID}
+\label{fig:e2e_blocks}
+\end{figure}
+
+Bảng~\ref{tab:device_matrix} tóm tắt sự phân tách vai trò, kiến trúc thiết kế và công nghệ hiện thực riêng của từng thiết bị/ứng dụng trong hệ thống.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Kiến trúc thiết kế và công nghệ hiện thực riêng của từng thiết bị trong hệ thống}
+\label{tab:device_matrix}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{2.65cm}|>{\raggedright\arraybackslash}m{3.2cm}|>{\raggedright\arraybackslash}m{3.45cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Thành phần} & \centering\textbf{Phần cứng / Nền tảng} & \centering\textbf{Kiến trúc thiết kế} & \centering\arraybackslash\textbf{Công nghệ hiện thực} \\ \hline
+\textbf{Thiết bị phát (Transmitter)} & M5StickC Plus (ESP32-PICO-D4, 240~MHz, 320~KB RAM, 4~MB Flash) & Firmware phân lớp 6 tầng, vòng lặp phi-chặn trên FreeRTOS, tách phần cứng qua Interface. & C/C++ (PlatformIO, ESP-IDF v4.4), Bluedroid BLE, Wi-Fi 802.11 raw TX, \texttt{mbedtls} ECDSA P-256. \\ \hline
+\textbf{Nguồn dữ liệu (FC / HIL)} & Pixhawk (UAV thật) hoặc Laptop Windows + CP2102 / USB-C & Bộ phát luồng telemetry định kỳ theo lịch đa tần số (5~Hz GPS/UTC, 2~Hz Baro, 1~Hz Heartbeat). & ArduPilot MAVLink v2 hoặc Python~3 (\texttt{tests/mavlink\_sim.py}, \texttt{pyserial}, CRC-16/MCRF4XX). \\ \hline
+\textbf{Thiết bị thu \& App (Receiver)} & Smartphone Android (chipset RF kép BLE + Wi-Fi) & Kiến trúc hướng sự kiện: OS Scanner $\rightarrow$ Bộ lọc UUID/OUI $\rightarrow$ OpenDroneID Parser $\rightarrow$ Session Store đa UAV $\rightarrow$ UI Bản đồ. & Android SDK (\texttt{BluetoothLeScanner}, \texttt{WifiManager}, \texttt{WifiAwareManager}), \textit{Drone Scanner} / OpenDroneID. \\ \hline
+\textbf{Hệ thống kiểm thử chéo (Host)} & Máy tính PC (Windows / Linux, MinGW \texttt{g++}) & Test harness độc lập gọi trực tiếp các lớp lõi C++ và so sánh bit-exact với mã nguồn tham chiếu. & Python runner (34 bộ \texttt{run\_*.py}), C++17 và thư viện \textit{OpenDroneID Core C}. \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Thiết kế chi tiết thiết bị phần cứng phát (M5StickC Plus)}
+\subsection{Thiết kế kết nối phần cứng và ba chế độ giao tiếp vật lý}
+Trên bo mạch M5StickC Plus, UART2 được đưa ra cổng Grove HY2.0-4P (\texttt{GPIO33} RX, \texttt{GPIO32} TX), trong khi UART0 nối trực tiếp tới chip cầu USB--Serial tích hợp trên cổng USB-C. Thiết bị phát hỗ trợ rành mạch ba cấu hình nối dây như minh họa tại Hình~\ref{fig:hw_wiring} và Bảng~\ref{tab:wiring}:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Triển khai trên UAV (Pixhawk TELEM):} Sử dụng cáp Grove 2,0~mm $\leftrightarrow$ GH1.25 nối thẳng chân \texttt{TX} của cổng \texttt{TELEM} trên Pixhawk vào \texttt{GPIO33 (RX)} của M5StickC Plus và chung \texttt{GND}, chạy firmware mặc định \texttt{env:m5stick-c} (\texttt{RID\_USB\_MAVLINK\_INPUT=0}).
+    \item \textbf{Kiểm thử HIL 1 (UART2 qua USB--TTL CP2102):} Dùng máy tính chạy \texttt{mavlink\_sim.py} qua \texttt{COM4} (CP2102) cấp tín hiệu vào \texttt{GPIO33}, tách riêng với cổng \texttt{COM3} đọc log chẩn đoán, nhằm xác minh đúng đường mạch phần cứng UART2.
+    \item \textbf{Kiểm thử HIL 2 (USB--UART0 song công):} Biên dịch bằng \texttt{env:m5stick-c-hil} (\texttt{RID\_USB\_MAVLINK\_INPUT=1}), chỉ dùng duy nhất một cáp USB-C (\texttt{COM3}) vừa đẩy MAVLink v2 vào chiều RX vừa nhận log \texttt{ESP32>} ở chiều TX, loại bỏ rủi ro lỏng mối nối jumper khi thử nghiệm dài hạn trên bàn.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % Left side: 3 modes
+  \node[hwbox, text width=3.9cm, minimum height=1.3cm] (pix) at (0,2.3) {\textbf{Chế độ 1: Pixhawk (UAV thật)}\\Cổng \texttt{TELEM1/2} (GH1.25)\\\texttt{TX} $\rightarrow$ \texttt{G33}, \texttt{GND} $\leftrightarrow$ \texttt{GND}};
+  \node[hwbox, fill=softamber!85, text width=3.9cm, minimum height=1.3cm] (cp) at (0,0.2) {\textbf{Chế độ 2: HIL 1 (CP2102)}\\Laptop (\texttt{COM4}) $\rightarrow$ CP2102\\\texttt{TXD} $\rightarrow$ \texttt{G33}, \texttt{GND} $\leftrightarrow$ \texttt{GND}};
+  \node[process, text width=3.9cm, minimum height=1.3cm] (usb) at (0,-1.9) {\textbf{Chế độ 3: HIL 2 (USB-C đơn)}\\Laptop (\texttt{COM3}) song công\\MAVLink RX + Log TX (115200)};
+
+  % Right side: M5StickC Plus
+  \node[draw=hcmutblue, very thick, rounded corners=6pt, fill=softblue!25, minimum width=6.2cm, minimum height=5.8cm] (m5) at (8.7,0.2) {};
+  \node[font=\footnotesize\bfseries, text=hcmutblue] at (8.7,2.75) {M5StickC Plus (ESP32-PICO-D4)};
+
+  \node[data, text width=2.4cm, minimum height=1.25cm] (grove) at (7.0,1.25) {\textbf{Cổng Grove}\\HY2.0-4P\\G33 (RX) / G32\\GND / 5V (trống)};
+  \node[data, text width=2.4cm, minimum height=1.15cm] (usbc) at (7.0,-1.6) {\textbf{Cổng USB-C}\\Cầu USB--UART0\\Cấp nguồn 5V};
+  \node[action, text width=2.55cm, minimum height=3.85cm] (esp) at (10.15,-0.15) {\textbf{ESP32-PICO-D4}\\UART2 (FCSerial)\\UART0 (Serial)\\[4pt]\texttt{RID\_USB\_MAVLINK}\\$=0$: chỉ UART2\\$=1$: UART2 + USB0\\[4pt]Ăng-ten 2,4~GHz\\(LCD tắt)};
+
+  \draw[arrow] (pix.east) -- ++(0.9,0) |- node[pos=0.75, above, font=\tiny]{Cáp Grove--GH1.25} (grove.north west);
+  \draw[arrow] (cp.east) -- ++(0.9,0) |- node[pos=0.75, below, font=\tiny]{2 dây (Trắng/Đen)} (grove.south west);
+  \draw[biarrow, draw=hcmutblue] (usb.east) -- node[above, font=\tiny]{1 cáp USB-C} (usbc.west);
+  \draw[arrow] (grove.east) -- (esp.west |- grove.east);
+  \draw[biarrow] (usbc.east) -- (esp.west |- usbc.east);
+\end{tikzpicture}%
+}
+\caption{Sơ đồ đấu nối phần cứng cho ba chế độ vận hành: Pixhawk thật, HIL 1 (CP2102) và HIL 2 (USB-C song công)}
+\label{fig:hw_wiring}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\caption{Bảng đấu nối chân cổng Grove trên M5StickC Plus cho chế độ UART2}
+\label{tab:wiring}
+\begin{tabularx}{\textwidth}{|l|c|c|c|X|}
+\hline
+\rowcolor{softblue}
+\textbf{Chân M5StickC} & \textbf{Màu Grove} & \textbf{Pixhawk TELEM} & \textbf{CP2102} & \textbf{Chức năng} \\ \hline
+\texttt{GND} & Đen & \texttt{GND} & \texttt{GND} & Mass chung (bắt buộc) \\ \hline
+\texttt{G33 (FC\_RX)} & Trắng & \texttt{TX} & \texttt{TXD} & Nhận luồng MAVLink v2 (bắt buộc, nối chéo) \\ \hline
+\texttt{G32 (FC\_TX)} & Vàng & \texttt{RX} & \texttt{RXD} & Dự phòng truyền ngược (không dùng hiện tại) \\ \hline
+\texttt{5V} & Đỏ & \texttt{5V} (khi gắn UAV) & \textit{Trống} & Không nối 5V từ CP2102 khi đã cắm USB-C \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Thiết kế kiến trúc phần mềm 6 tầng và chuẩn hóa \texttt{DroneStateV1}}
+Firmware trên ESP32 được tổ chức theo kiến trúc \textbf{6 tầng phân lập} (Hình~\ref{fig:arch}), trong đó các tầng 2 đến 5 viết hoàn toàn bằng C++ chuẩn không gọi API phần cứng, cho phép biên dịch và kiểm chứng trên PC. Tầng trung tâm \texttt{DroneStateV1} (\texttt{include/DroneState.h}) tách biệt dữ liệu bay khỏi định dạng MAVLink và đính kèm cờ hợp lệ (\texttt{*Valid}) cùng mốc thời gian cập nhật (\texttt{*UpdatedMs}) cho từng nhóm thông số (Bảng~\ref{tab:mav_astm_map}).
+
+\begin{figure}[H]
+\centering
+\resizebox{0.94\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.55cm]
+  \node[startstop, text width=12.6cm] (l1) {Flight Controller (UART2) / Laptop HIL (USB--UART0, MAVLink v2 @ 115200 bps)};
+  \node[process, below=of l1, text width=12.6cm] (l2) {\textbf{Tầng 1--2 (Thu nhận \& Chuẩn hóa):} \texttt{MavlinkAdapter} $\rightarrow$ \texttt{DroneStateV1}};
+  \node[data, below=of l2, text width=12.6cm] (l3) {\textbf{Tầng 3 (Kiểm định an toàn \& Thời gian):} \texttt{RidLocationAgeMonitor}, \texttt{RidTakeoffSnapshot}, \texttt{RidUtcEvidence}, \texttt{RidSystemTimestampGate}};
+  \node[secbox, below=of l3, text width=12.6cm] (l4) {\textbf{Tầng 4 (Mã hóa \& Xác thực):} 6 Codec ASTM F3411-22a (25~B) + \texttt{RidMessagePackEncoder} + \texttt{RidAuthProvider}};
+  \node[action, below=0.7cm of l4, xshift=-3.25cm, text width=5.6cm, minimum height=1.15cm] (l5a) {\textbf{Tầng 5a:} \texttt{RidBleBroadcaster}\\Xoay vòng 31~B, giữ counter \texttt{BUR0060}};
+  \node[action, below=0.7cm of l4, xshift=3.25cm, text width=5.6cm, minimum height=1.15cm] (l5b) {\textbf{Tầng 5b:} \texttt{RidWifiBroadcaster}\\+ \texttt{RidWifiFrameBuilder} (Pack 1--9)};
+  \node[hwbox, below=0.6cm of l5a, text width=5.0cm, minimum height=0.95cm] (l6a) {\textbf{Tầng 6a:} \texttt{Esp32RidBleTransport}\\Bluedroid BLE Legacy (+9~dBm)};
+  \node[hwbox, below=0.6cm of l5b, text width=5.0cm, minimum height=0.95cm] (l6b) {\textbf{Tầng 6b:} \texttt{Esp32RidWifiTransport}\\802.11 Beacon / NAN (Kênh~6)};
+  \node[startstop, anchor=north, text width=12.6cm] (ant) at ($(l6a.south)!0.5!(l6b.south) + (0,-0.65cm)$) {Ăng-ten 2,4~GHz ESP32 (Software Coexistence + \texttt{WIFI\_PS\_MIN\_MODEM})};
+
+  \draw[arrow] (l1) -- (l2);
+  \draw[arrow] (l2) -- (l3);
+  \draw[arrow] (l3) -- (l4);
+  \draw[arrow] (l4.south) -- ++(0,-0.32) -| (l5a.north);
+  \draw[arrow] (l4.south) -- ++(0,-0.32) -| (l5b.north);
+  \draw[arrow] (l5a) -- (l6a);
+  \draw[arrow] (l5b) -- (l6b);
+  \draw[arrow] (l6a.south) -- (l6a.south |- ant.north);
+  \draw[arrow] (l6b.south) -- (l6b.south |- ant.north);
+\end{tikzpicture}%
+}
+\caption{Kiến trúc phần mềm 6 tầng phân lập của thiết bị phát ESP32 Broadcast Remote ID}
+\label{fig:arch}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.2}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Ánh xạ dữ liệu từ Flight Controller (MAVLink v2) sang \texttt{DroneStateV1} và ASTM F3411-22a}
+\label{tab:mav_astm_map}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{4.0cm}|>{\raggedright\arraybackslash}m{4.45cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Trường MAVLink v2 (FC)} & \centering\textbf{Trường \texttt{DroneStateV1}} & \centering\arraybackslash\textbf{Quy đổi \& Bản tin ASTM F3411-22a} \\ \hline
+\texttt{GLOBAL\_POSITION\_INT} (\texttt{lat}, \texttt{lon}, degE7) & \texttt{latitudeDeg}, \texttt{longitudeDeg} & Chia $10^7$ $\rightarrow$ Location (\texttt{0x12}) byte 5--12 ($\text{int32} \times 10^7$) \\ \hline
+\texttt{GLOBAL\_POSITION\_INT} (\texttt{vx}, \texttt{vy}, cm/s NED) & \texttt{horizontalSpeedMps}, \texttt{trackDirectionDeg} & $\sqrt{v_x^2 + v_y^2}\cdot 0{,}01$; $\text{atan2}(v_y, v_x)$ $\rightarrow$ Location byte 1--3 \\ \hline
+\texttt{GLOBAL\_POSITION\_INT} (\texttt{vz}, cm/s, dương xuống) & \texttt{verticalSpeedMps} & Đảo dấu $-v_z \cdot 0{,}01$ (dương lên) $\rightarrow$ Location byte 4 (bước 0,5~m/s) \\ \hline
+\texttt{GLOBAL\_POSITION\_INT} (\texttt{alt}, mm MSL) & \texttt{heightM} (\texttt{ABOVE\_TAKEOFF}) & Trừ \texttt{takeoffAltitudeMslM} (chốt khi \texttt{ARMED}) $\rightarrow$ Location byte 17--18 \\ \hline
+\texttt{GPS\_RAW\_INT} (\texttt{alt\_ellipsoid}, mm) & \texttt{geodeticAltitudeM} & Chia 1000 (m HAE) $\rightarrow$ Location byte 15--16 \& System byte 18--19 \\ \hline
+\texttt{GPS\_RAW\_INT} (\texttt{h\_acc}, \texttt{v\_acc}, \texttt{vel\_acc}) & \texttt{*AccuracyM}, \texttt{speedAccuracyMps} & Quy đổi sang m, m/s $\rightarrow$ mã mức chính xác Location byte 19--20 \\ \hline
+\texttt{SCALED\_PRESSURE} (\texttt{press\_abs}, hPa) & \texttt{pressureAltitudeM} & Công thức khí quyển chuẩn ISA (1013,25~hPa) $\rightarrow$ Location byte 13--14 \\ \hline
+\texttt{HEARTBEAT} + \texttt{EXTENDED\_SYS\_STATE} & \texttt{operationalStatus} & \texttt{GROUND}, \texttt{AIRBORNE}, \texttt{EMERGENCY} $\rightarrow$ Location byte 1 \\ \hline
+\texttt{SYSTEM\_TIME} + \texttt{time\_boot\_ms} & \texttt{locationTimestampUtcUs} & Location byte 21--22 (0,1~s/giờ UTC); System \& Auth (epoch 2019) \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Thiết kế kiểm định tuổi mẫu, máy trạng thái cất cánh và cổng chứng cứ UTC}
+Để ngăn tuyệt đối việc phát tọa độ cũ khi mất tín hiệu UART hoặc GPS bị treo, thiết bị áp dụng cơ chế kiểm soát hai tầng:
+\begin{enumerate}[leftmargin=1.5em,itemsep=3pt]
+    \item \textbf{Giám sát độ tuổi mẫu vị trí (\texttt{RidLocationAgeMonitor} -- Hình~\ref{fig:age_flow}):} Khi có mẫu \texttt{GPI} mới, hệ thống ước lượng độ tuổi thực $\Delta t = (\text{sysBootMs} - \text{posBootMs}) + (\text{nowMs} - \text{sysRxMs})$. Nếu $\Delta t < 0$ (lệch đồng hồ bất thường) hoặc $\Delta t > 1000$~ms, cổng chuyển sang \texttt{BLOCKED} và đặt tọa độ/vận tốc về giá trị \textit{unknown}.
+    \item \textbf{Máy trạng thái chốt điểm cất cánh (\texttt{RidTakeoffSnapshot}) và cổng chính sách UTC (\texttt{RidSystemTimestampGate}) -- Hình~\ref{fig:takeoff_fsm}:} Điểm cất cánh đi qua chu trình trạng thái chặt chẽ \texttt{EMPTY} $\rightarrow$ \texttt{CANDIDATE} $\rightarrow$ \texttt{LOCKED} ngay khi UAV có định vị hợp lệ và chuyển sang \texttt{ARMED}. Ngay cả khi đã \texttt{LOCKED}, bản tin \textit{System Message} chỉ được phép phát khi vượt qua cổng \texttt{RidSystemTimestampGate} tùy theo chế độ \texttt{RID\_SYSTEM\_BLE\_TX\_MODE} (\texttt{OFF} / \texttt{STRICT} / \texttt{EXPLICIT\_LAB\_TX}).
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.55cm]
+  \node[startstop, text width=7.5cm] (s) {Nhận \texttt{GPI} mới (\texttt{posBootMs}, \texttt{nowMs})};
+  \node[decision, below=0.55cm of s, text width=3.8cm] (d1) {Đã có mốc \texttt{SYSTEM\_TIME}?};
+  \node[process, below=0.6cm of d1, text width=8.0cm] (p1) {Tính $\Delta t = (\text{sysBootMs} - \text{posBootMs}) + (\text{nowMs} - \text{sysRxMs})$};
+  \node[decision, below=0.6cm of p1, text width=4.0cm] (d2) {$\Delta t < 0$ hoặc $\Delta t > 1000$~ms?};
+  \node[action, right=1.3cm of d1, text width=4.3cm] (a_unv) {\texttt{PASS/UNVERIFIED}\\(chỉ kiểm \texttt{rxAge < 1000~ms})};
+  \node[startstop, right=1.3cm of d2, text width=4.3cm] (a_blk) {\texttt{guard = BLOCKED}\\Ẩn tọa độ/tốc độ/độ cao};
+  \node[action, below=0.6cm of d2, text width=8.0cm] (a_ok) {\texttt{guard = PASS}: Cho phép mã hóa Location (\texttt{0x12}); cập nhật trạng thái cất cánh};
+
+  \draw[arrow] (s) -- (d1);
+  \draw[arrow] (d1) -- node[left, font=\footnotesize]{Có} (p1);
+  \draw[arrow] (d1) -- node[above, font=\footnotesize]{Chưa} (a_unv);
+  \draw[arrow] (p1) -- (d2);
+  \draw[arrow] (d2) -- node[above, font=\footnotesize]{Đúng} (a_blk);
+  \draw[arrow] (d2) -- node[left, font=\footnotesize]{Sai} (a_ok);
+\end{tikzpicture}%
+}
+\caption{Lưu đồ kiểm định độ tuổi mẫu vị trí trong \texttt{RidLocationAgeMonitor}}
+\label{fig:age_flow}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % States
+  \node[startstop, text width=2.4cm, minimum height=1.0cm] (st0) at (0,0) {\textbf{EMPTY}\\Chưa có vị trí\\hoặc chưa Arm};
+  \node[data, text width=2.7cm, minimum height=1.0cm] (st1) at (4.2,0) {\textbf{CANDIDATE}\\Có GPS 3D + HAE\\nhưng \texttt{DISARMED}};
+  \node[action, text width=2.8cm, minimum height=1.0cm] (st2) at (8.7,0) {\textbf{LOCKED}\\Chốt tọa độ Takeoff\\khi \texttt{ARMED} + hợp lệ};
+  \node[secbox, text width=3.1cm, minimum height=1.35cm] (gate) at (13.3,0) {\textbf{TimestampGate}\\Kiểm UTC + Policy\\(\texttt{OFF}/\texttt{STRICT}/\texttt{LAB})\\$\rightarrow$ Cho phép \texttt{0x42}?};
+
+  % Transitions
+  \draw[arrow] (st0) -- node[above, align=center]{GPS Fix +\\HAE valid} (st1);
+  \draw[arrow] (st1) -- node[above, align=center]{Chuyển \texttt{ARMED}\\(tuổi mẫu $\le$ 1 s)} (st2);
+  \draw[arrow] (st2) -- node[above, align=center]{Snapshot\\bất biến} (gate);
+  \draw[arrow] (st2.south) -- ++(0,-0.85) -| node[pos=0.25, below]{Hạ cánh (\texttt{DISARMED} + \texttt{GROUND}) $\rightarrow$ \texttt{resetPending}} (st0.south);
+  \draw[darrow] (st1.north) .. controls (3.0,1.2) and (1.2,1.2) .. node[above]{Mất GPS / quá hạn} (st0.north);
+\end{tikzpicture}%
+}
+\caption{Máy trạng thái chốt điểm cất cánh (\texttt{RidTakeoffSnapshot}) và cổng kiểm soát \textit{System Message}}
+\label{fig:takeoff_fsm}
+\end{figure}
+
+\subsection{Thiết kế lập lịch phát sóng kép BLE/Wi-Fi và đóng băng trang xác thực}
+Để dung hòa giữa hạn chế tải trọng 31~byte của BLE Legacy và khả năng gom 8 bản tin vào 1 khung của Wi-Fi trên cùng một ăng-ten 2,4~GHz, hệ thống áp dụng lập lịch song song theo giản đồ thời gian tại Hình~\ref{fig:rf_timing}:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Chuỗi BLE Legacy (\texttt{RidBleBroadcaster}):} Mỗi chu kỳ quảng bá xấp xỉ 267~ms luân phiên giữa một bản tin động \textit{Location} (\texttt{L}) và một bản tin tĩnh theo chuỗi \texttt{L -- B -- L -- O -- L -- S -- L -- A}. Nhờ đó \textit{Location} đạt chu kỳ phát $\approx 535$~ms (chỉ bằng một nửa giới hạn 1000~ms của \texttt{BUR0010}), còn mỗi bản tin tĩnh đạt $\approx 2{,}14$~s ($\le 3000$~ms theo \texttt{BUR0020}). Riêng khe \texttt{A} lần lượt phát \texttt{Page 0 $\rightarrow$ Page 1 $\rightarrow$ Page 2 $\rightarrow$ Page 3} từ bộ đệm đóng băng \texttt{frozenPages} với \textbf{cùng một \texttt{msg\_counter}} (\texttt{BUR0060}), chỉ sinh thế hệ chữ ký mới sau khi hoàn tất trang cuối và hết chu kỳ làm mới 5000~ms.
+    \item \textbf{Chuỗi Wi-Fi 802.11 (\texttt{RidWifiBroadcaster}):} Đóng gói đồng thời 8 bản tin (\texttt{L + B + O + S + Auth P0..P3}) vào một \textit{Message Pack} (\texttt{0xF2}, 203~byte) và phát lặp \textit{Wi-Fi Beacon} mỗi 200~ms, \textit{NAN Action} mỗi 200~ms và \textit{NAN Sync Beacon} mỗi 500~ms trên kênh~6. Bộ cộng sinh ESP-IDF ở chế độ \texttt{WIFI\_PS\_MIN\_MODEM} và \texttt{ESP\_COEX\_PREFER\_BALANCE} phân chia khe thời gian ăng-ten tự động giữa hai ngăn xếp.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.97\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % Time axis
+  \draw[->, thick] (0,0) -- (14.2,0) node[right] {Thời gian $t$ (ms)};
+  \foreach \x/\lbl in {0/0, 2.67/535, 5.34/1070, 8.01/1605, 10.68/2140, 13.35/2675} {
+    \draw (\x,0) -- (\x,-0.12);
+    \node[below] at (\x,-0.15) {\lbl};
+  }
+
+  % Lane 1: BLE Legacy
+  \node[anchor=east, align=right, font=\scriptsize\bfseries, text=green!45!black] at (-0.15,2.55) {BLE Legacy\\(Ch 37/38/39)};
+  \draw[gray!40] (0,2.55) -- (13.8,2.55);
+  \foreach \x/\txt/\col in {0.0/L/softgreen,1.33/B/softblue,2.67/L/softgreen,4.00/O/softblue,5.34/L/softgreen,6.67/S/softblue,8.01/L/softgreen,9.34/A(P0)/softpurple,10.68/L/softgreen,12.01/B/softblue} {
+    \draw[fill=\col, draw=black!75, rounded corners=2pt] (\x,2.18) rectangle (\x+1.26,2.92);
+    \node[font=\scriptsize\bfseries] at (\x+0.63,2.55) {\txt};
+  }
+  \draw[biarrow, draw=green!50!black] (0.63,3.15) -- node[above, font=\tiny, text=green!45!black]{Chu kỳ Location $\approx 535$~ms ($\le 1000$~ms)} (3.30,3.15);
+  \draw[biarrow, draw=hcmutblue] (1.96,3.55) -- node[above, font=\tiny, text=hcmutblue]{Chu kỳ bản tin tĩnh (B/O/S/A) $\approx 2140$~ms ($\le 3000$~ms)} (12.64,3.55);
+
+  % Lane 2: Wi-Fi Beacon + NAN Action (every 200ms -> 1.0 unit = 200ms)
+  \node[anchor=east, align=right, font=\scriptsize\bfseries, text=hcmutblue] at (-0.15,1.45) {Wi-Fi Pack\\(200 ms)};
+  \draw[gray!40] (0,1.45) -- (13.8,1.45);
+  \foreach \k in {0,1,2,3,4,5,6,7,8,9,10,11,12,13} {
+    \draw[fill=softteal, draw=hcmutblue, rounded corners=1pt] (\k*1.0,1.18) rectangle (\k*1.0+0.42,1.72);
+    \node[font=\tiny] at (\k*1.0+0.21,1.45) {P8};
+  }
+  \node[anchor=west, font=\tiny, text=hcmutblue] at (0.05,0.92) {Mỗi khối \texttt{P8}: phát Beacon + NAN Action chứa trọn 8 bản tin (\texttt{L+B+O+S+4 trang Auth})};
+
+  % Lane 3: Wi-Fi NAN Sync (every 500ms -> 2.5 units)
+  \node[anchor=east, align=right, font=\scriptsize\bfseries, text=brown!70!black] at (-0.15,0.45) {NAN Sync\\(500 ms)};
+  \draw[gray!40] (0,0.45) -- (13.8,0.45);
+  \foreach \x in {0.0, 2.5, 5.0, 7.5, 10.0, 12.5} {
+    \draw[fill=softamber, draw=brown!70!black, rounded corners=1pt] (\x,0.22) rectangle (\x+0.55,0.68);
+    \node[font=\tiny] at (\x+0.275,0.45) {Sync};
+  }
+\end{tikzpicture}%
+}
+\caption{Giản đồ thời gian lập lịch phát sóng kép BLE Legacy và Wi-Fi Beacon/NAN trên cùng ăng-ten 2,4~GHz}
+\label{fig:rf_timing}
+\end{figure}
+
+\section{Thiết kế phân hệ nguồn telemetry và bộ giả lập HIL (\texttt{mavlink\_sim.py})}
+Để bảo đảm quá trình kiểm thử phần cứng trên bàn phản ánh đúng hành vi của Flight Controller thật mà không cần bay UAV ngoài trời, bộ giả lập \texttt{tests/mavlink\_sim.py} được thiết kế tuân thủ chặt chẽ thứ tự bản tin và tính đơn điệu đồng hồ của Pixhawk / ArduPilot (Hình~\ref{fig:mav_seq}):
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Tính đơn điệu của \texttt{time\_boot\_ms}:} Sử dụng đồng hồ \texttt{time.monotonic()} thay vì khởi tạo từ 0 ở mỗi phiên chạy, tránh gây ra hiện tượng nhảy lùi thời gian làm kích hoạt \texttt{clockAmbiguous} bên trong \texttt{RidLocationAgeMonitor}.
+    \item \textbf{Đồng bộ pha \texttt{SYSTEM\_TIME} và \texttt{GPI}:} Phát \texttt{SYSTEM\_TIME} ở cùng tần số 5~Hz và luôn đi \textbf{ngay trước} \texttt{GPS\_RAW\_INT} và \texttt{GLOBAL\_POSITION\_INT}, bảo đảm $\text{sysBootMs} \ge \text{posBootMs}$ và sai lệch ước lượng tuổi mẫu nằm trong dải hợp lệ $[0, 100]$~ms.
+    \item \textbf{Kịch bản bay khép kín:} 2~giây đầu đứng yên ở trạng thái \texttt{DISARMED/GROUND} tại tâm quỹ đạo (mặc định Trường ĐH Bách Khoa TP.HCM, $10{,}7721095^\circ\text{N}, 106{,}6578910^\circ\text{E}$), sau đó chuyển \texttt{ARMED/AIR} để kiểm chứng chuyển pha chốt điểm cất cánh và bay vòng tròn bán kính 30~m, độ cao 35~m AGL, vận tốc 5~m/s.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % Lifelines
+  \node[hwbox, minimum width=3.4cm] (fc) at (0,0) {\textbf{Flight Controller / HIL}\\(\texttt{sysid=1, compid=1})};
+  \node[process, minimum width=3.4cm] (esp) at (6.2,0) {\textbf{ESP32 Remote ID}\\(M5StickC Plus)};
+  \node[appbox, minimum width=3.2cm] (rx) at (12.0,0) {\textbf{Android Receiver}\\(\textit{Drone Scanner})};
+
+  \draw[dashed, gray!70, thick] (0,-0.45) -- (0,-6.4);
+  \draw[dashed, gray!70, thick] (6.2,-0.45) -- (6.2,-6.4);
+  \draw[dashed, gray!70, thick] (12.0,-0.45) -- (12.0,-6.4);
+
+  % Phase 1: Ground / Disarmed
+  \draw[arrow] (0,-1.0) -- node[above]{\texttt{HEARTBEAT} (\texttt{DISARMED}, 1~Hz)} (6.2,-1.0);
+  \draw[arrow] (0,-1.7) -- node[above]{\texttt{SYSTEM\_TIME} + \texttt{GPS\_RAW\_INT} + \texttt{GPI} (5~Hz)} (6.2,-1.7);
+  \node[data, fill=softamber, font=\tiny, minimum width=2.9cm, minimum height=0.45cm] at (6.2,-2.25) {\texttt{Takeoff = CANDIDATE}};
+
+  % Phase 2: Armed / Airborne
+  \draw[arrow, draw=red!70!black] (0,-2.95) -- node[above, text=red!70!black]{\texttt{HEARTBEAT} (\texttt{ARMED}) + \texttt{EXT\_SYS\_STATE} (\texttt{IN\_AIR})} (6.2,-2.95);
+  \node[action, font=\tiny, minimum width=3.1cm, minimum height=0.45cm] at (6.2,-3.5) {\texttt{Takeoff = LOCKED}, \texttt{guard = PASS}};
+
+  % Phase 3: Continuous Flight + Broadcast
+  \draw[arrow] (0,-4.2) -- node[above, font=\tiny]{Vòng lặp 5~Hz: \texttt{SYSTEM\_TIME} $\rightarrow$ \texttt{GPS\_RAW} $\rightarrow$ \texttt{GPI} + \texttt{PRESSURE} (2~Hz)} (6.2,-4.2);
+  \draw[arrow, draw=green!50!black] (6.2,-4.85) -- node[above, text=green!45!black]{BLE Legacy 31~B (\texttt{L/B/O/S/A}, ~535~ms)} (12.0,-4.85);
+  \draw[arrow, draw=hcmutblue] (6.2,-5.5) -- node[above, text=hcmutblue]{Wi-Fi Beacon + NAN Action (Pack 8 msg, 200~ms)} (12.0,-5.5);
+  \draw[darrow, draw=gray!80!black] (6.2,-6.05) -- node[above, font=\tiny]{Log chẩn đoán \texttt{ESP32>} (khi dùng HIL 2 song công)} (0,-6.05);
+\end{tikzpicture}%
+}
+\caption{Biểu đồ tuần tự trao đổi bản tin MAVLink v2, chốt cất cánh và phát sóng RF tới thiết bị thu}
+\label{fig:mav_seq}
+\end{figure}
+
+\section{Thiết kế thiết bị thu, ứng dụng giám sát và khả năng quét đa UAV}
+\subsection{Kiến trúc thiết bị thu phần cứng và ứng dụng phần mềm Android}
+Phía thu sử dụng điện thoại thông minh Android kết hợp ứng dụng tương thích OpenDroneID (như \textit{Drone Scanner}~\cite{DroneScanner_App} hoặc ứng dụng tham chiếu \textit{OpenDroneID Android Receiver}~\cite{OpenDroneID_Android}). Khác với thiết bị phát bị giới hạn tài nguyên vi điều khiển, thiết bị thu được tổ chức theo kiến trúc hướng sự kiện nhiều tầng (Hình~\ref{fig:rx_arch}):
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Tầng phần cứng Radio \& Android OS Scanner:} Chipset Wi-Fi/BLE tích hợp trên smartphone quét thụ động đồng thời ba nguồn: \texttt{BluetoothLeScanner} (lọc phần cứng theo Service UUID \texttt{0xFFFA}), \texttt{WifiManager} (trích xuất Vendor IE \texttt{0xDD} mang OUI \texttt{FA:0B:BC} từ các khung Beacon lân cận) và \texttt{WifiAwareManager} (lắng nghe \textit{Subscribe} dịch vụ NAN \texttt{org.opendroneid.remoteid}).
+    \item \textbf{Tầng phân giải và ghép mảnh (OpenDroneID Parser \& Reassembler):} Kiểm tra byte header (\texttt{0x02}--\texttt{0x52}, \texttt{0xF2}), tách \textit{Message Pack} thành các bản tin 25~byte đơn lẻ, giải lượng tử hóa tọa độ/độ cao/vận tốc và ghép đủ $N$ trang \textit{Authentication} dựa trên cặp khóa \texttt{(AuthType, msg\_counter, DataPage)}.
+    \item \textbf{Tầng quản lý phiên đa UAV (\texttt{Multi-UAV Session Store}):} Duy trì bảng băm (\textit{HashMap}) các UAV đang hiện diện trong không phận, cập nhật RSSI, hợp nhất bản tin thu từ cả BLE và Wi-Fi cho cùng một phương tiện, và tự động giải phóng bản ghi nếu không nhận được gói mới sau ngưỡng timeout (thường 30--60~giây).
+    \item \textbf{Tầng giao diện hiển thị (UI Layer):} Vẽ vị trí tức thời và vết quỹ đạo của nhiều UAV lên bản đồ, hiển thị thẻ chi tiết gồm \textit{Basic ID}, \textit{Operator ID}, \textit{Self-ID}, trạng thái bay, độ cao HAE/AGL, vận tốc và kết quả kiểm tra chữ ký xác thực.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % Top RF Input
+  \node[action, text width=3.6cm] (in1) at (0,3.6) {Sóng BLE 4.x Legacy\\(Kênh 37, 38, 39)};
+  \node[process, text width=3.6cm] (in2) at (4.8,3.6) {Sóng Wi-Fi Beacon\\(Kênh 6, IE \texttt{0xDD})};
+  \node[appbox, text width=3.6cm] (in3) at (9.6,3.6) {Sóng Wi-Fi NAN\\(Service Discovery)};
+
+  % OS HAL Scanners
+  \node[hwbox, text width=3.6cm, minimum height=1.0cm] (s1) at (0,2.05) {\texttt{BluetoothLeScanner}\\Lọc UUID \texttt{0xFFFA}};
+  \node[hwbox, text width=3.6cm, minimum height=1.0cm] (s2) at (4.8,2.05) {\texttt{WifiManager}\\Lọc OUI \texttt{FA:0B:BC}};
+  \node[hwbox, text width=3.6cm, minimum height=1.0cm] (s3) at (9.6,2.05) {\texttt{WifiAwareManager}\\Lọc Service ID \texttt{88:69..}};
+
+  % Parser & Reassembler
+  \node[secbox, font=\scriptsize, text width=13.2cm, minimum height=1.0cm] (dec) at (4.8,0.35) {\textbf{OpenDroneID Parser \& Auth Reassembler}\\Tách Message Pack (\texttt{0xF2}) $\rightarrow$ Giải mã 6 bản tin 25~B $\rightarrow$ Ghép trang Auth theo \texttt{msg\_counter} (\texttt{BUR0060})};
+
+  % Multi-UAV Session Manager
+  \node[process, font=\scriptsize, text width=13.2cm, minimum height=1.0cm] (mgr) at (4.8,-1.4) {\textbf{Multi-UAV Session Store (Quản lý đồng thời nhiều UAV)}\\Định danh theo \texttt{(MAC, Transport)} $\leftrightarrow$ Hợp nhất theo \texttt{UAS\_ID} $\rightarrow$ Lọc trùng \texttt{counter} \& Xóa phiên quá hạn};
+
+  % UI
+  \node[appbox, font=\scriptsize, text width=6.1cm, minimum height=1.0cm] (ui1) at (1.5,-3.25) {\textbf{Bản đồ trực quan (Map View)}\\Vị trí nhiều UAV, hướng bay, điểm Takeoff};
+  \node[appbox, font=\scriptsize, text width=6.1cm, minimum height=1.0cm] (ui2) at (8.1,-3.25) {\textbf{Danh sách \& Chi tiết UAV}\\Basic ID, Operator ID, HAE/AGL, RSSI, Auth};
+
+  \draw[arrow] (in1) -- (s1);
+  \draw[arrow] (in2) -- (s2);
+  \draw[arrow] (in3) -- (s3);
+  \draw[arrow] (s1.south) -- (s1.south |- dec.north);
+  \draw[arrow] (s2.south) -- (s2.south |- dec.north);
+  \draw[arrow] (s3.south) -- (s3.south |- dec.north);
+  \draw[arrow] (dec) -- (mgr);
+  \draw[arrow] (mgr.south) -- ++(0,-0.22) -| (ui1.north);
+  \draw[arrow] (mgr.south) -- ++(0,-0.22) -| (ui2.north);
+\end{tikzpicture}%
+}
+\caption{Kiến trúc phân lớp phía thiết bị thu và ứng dụng phần mềm giám sát Android}
+\label{fig:rx_arch}
+\end{figure}
+
+\subsection{Phân tích khả năng quét và nhận đồng thời nhiều thiết bị (Multi-UAV)}
+Trong môi trường thực tế có nhiều UAV cùng hoạt động trong bán kính thu (thường 100--500~m với BLE Legacy và Wi-Fi), hệ thống cần giải quyết ba bài toán cốt lõi để bảo đảm thiết bị thu không bị trộn lẫn dữ liệu hay nghẽn kênh:
+
+\begin{enumerate}[leftmargin=1.5em,itemsep=3pt]
+    \item \textbf{Phân tách định danh và hợp nhất đa kênh:} Mỗi thiết bị phát mang một địa chỉ MAC riêng (ví dụ trên M5StickC Plus của đề tài: MAC BLE là \texttt{D4:D4:DA:98:26:AA} và MAC Wi-Fi là \texttt{D4:D4:DA:98:26:A8}) kèm chuỗi định danh duy nhất \texttt{UAS\_ID} trong bản tin \textit{Basic ID}. Bộ quản lý phiên trên máy thu ban đầu phân cụm các gói rời theo khóa \texttt{(MAC, Transport)} để ghép đúng các bản tin của từng UAV, sau đó dùng \texttt{UAS\_ID} làm khóa logic để hợp nhất hai luồng BLE và Wi-Fi của cùng một UAV thành một đối tượng duy nhất trên bản đồ (Hình~\ref{fig:multi_uav}).
+    \item \textbf{Chống trộn lẫn trang xác thực và lọc trùng gói tin:} Do các khung BLE phát rời rạc và có thể bị lặp trên cả ba kênh 37/38/39, mỗi thiết bị phát duy trì \texttt{msg\_counter} (0--255) độc lập theo từng loại bản tin (\texttt{BUR0050}) và giữ cố định bộ đếm đó xuyên suốt 4 trang chữ ký ECDSA (\texttt{BUR0060}). Nhờ vậy máy thu nhanh chóng loại bỏ gói lặp cùng \texttt{(MAC, MsgType, counter)} và không bao giờ ghép nhầm Page~0 của thế hệ chữ ký cũ với Page~1 của thế hệ chữ ký mới hoặc của UAV khác.
+    \item \textbf{Phân tích định lượng dung lượng kênh khi có $N$ UAV đồng thời:}
+    \begin{itemize}[leftmargin=1.3em,itemsep=2pt]
+        \item \textit{Trên BLE 4.x Legacy (LE 1M PHY = 1~Mbps):} Một khung quảng bá 31~byte payload (tổng $\approx 47$~byte gồm Preamble, Access Address, Header, CRC) chỉ chiếm thời lượng phát $T_{\text{BLE}} \approx 376\;\mu\text{s}$ trên mỗi kênh 37/38/39. Với tần suất cập nhật thực tế của thiết bị phát $\lambda_{\text{BLE}} \approx 3{,}74$~khung/giây (mỗi ~267~ms một khung), mức chiếm dụng kênh của 1 UAV chỉ là $\rho_{\text{BLE}} = \lambda_{\text{BLE}} \cdot T_{\text{BLE}} \approx 0{,}14\%$. Theo mô hình truy cập ngẫu nhiên thuần ALOHA ($P_{\text{ok}} = e^{-2 N \rho}$), ngay cả khi có \textbf{$N = 50$ UAV} bay đồng thời trong cùng tầm thu, xác suất mỗi gói đến không va chạm vẫn đạt $\approx 87\%$; hơn nữa mỗi khung được phát lặp trên cả 3 kênh độc lập và nhiều chu kỳ quảng bá nên tỷ lệ nhận trọn vẹn thông tin vẫn rất cao.
+        \item \textit{Trên Wi-Fi Beacon / NAN (Kênh~6, tốc độ cơ sở 1~Mbps DSSS):} Một khung mang \textit{Message Pack} 8 bản tin (~260~byte kèm PLCP preamble) chiếm khoảng $T_{\text{WiFi}} \approx 2{,}2$~ms. Với thiết bị phát gửi 10 khung/giây (Beacon 5~Hz + NAN Action 5~Hz) và NAN Sync 2~Hz, một UAV chiếm $\approx 2{,}4\%$ thời lượng kênh (dùng cơ chế CSMA/CA của 802.11 nên hạn chế va chạm tốt hơn ALOHA). Vì chỉ cần nhận thành công \textbf{một khung Message Pack duy nhất} là máy thu có trọn bộ 8 bản tin (\texttt{L + B + O + S + 4 trang Auth}), Wi-Fi giảm đáng kể gánh nặng ghép mảnh ở phía ứng dụng khi theo dõi đồng thời 15--25 UAV trong vùng phủ sóng.
+    \end{itemize}
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % Left: Multiple UAVs
+  \node[hwbox, fill=softgreen, draw=green!50!black, text width=3.5cm, minimum height=1.2cm] (u1) at (0,2.2) {\textbf{UAV 1 (Đề tài)}\\MAC: \texttt{..:98:26:AA/A8}\\UAS ID: \texttt{TEST4DEV1}};
+  \node[hwbox, fill=softblue, draw=hcmutblue, text width=3.5cm, minimum height=1.2cm] (u2) at (0,0.0) {\textbf{UAV 2}\\MAC: \texttt{..:1A:4F:02/01}\\UAS ID: \texttt{VNDR4B002}};
+  \node[hwbox, fill=softamber, draw=brown!70!black, text width=3.5cm, minimum height=1.2cm] (u3) at (0,-2.2) {\textbf{UAV $N$}\\MAC: \texttt{..:7C:90:E4/E3}\\UAS ID: \texttt{VNDR4B00N}};
+
+  % Center: Shared 2.4 GHz Medium
+  \node[draw=gray!70, dashed, thick, rounded corners=6pt, fill=gray!6, text width=3.6cm, minimum height=5.8cm, align=center] (air) at (5.5,0) {
+    \textbf{Môi trường RF 2,4~GHz}\\[6pt]
+    \textit{BLE Ch 37/38/39}\\
+    $T_{\text{BLE}} \approx 376\;\mu\text{s}$\\
+    Xen kẽ đa UAV\\[8pt]
+    \textit{Wi-Fi Kênh 6 (CSMA/CA)}\\
+    Message Pack 8 bản tin\\
+    $T_{\text{WiFi}} \approx 2{,}2$~ms\\[8pt]
+    \scriptsize Phản xạ đa đường \&\\lọc trùng \texttt{msg\_counter}
+  };
+
+  % Right: Single Receiver Demuxing Multiple UAVs
+  \node[appbox, text width=4.6cm, minimum height=1.55cm] (rx_top) at (11.5,1.85) {\textbf{Bộ quét \& Phân tách đa UAV}\\Khóa phần cứng: \texttt{(MAC, Transport)}\\Khóa hợp nhất: \texttt{UAS\_ID}\\Ghép trang Auth theo \texttt{counter}};
+  \node[process, text width=4.6cm, minimum height=2.65cm, align=left] (rx_tbl) at (11.5,-1.35) {
+    \textbf{Bảng phiên UAV đang bay}\\[3pt]
+    \scriptsize\texttt{1. TEST4DEV1} [BLE+WiFi] 5,0~m/s\\
+    \scriptsize\texttt{2. VNDR4B002} [BLE] 8,2~m/s\\
+    \scriptsize\texttt{...}\\
+    \scriptsize\texttt{N. VNDR4B00N} [Wi-Fi] 3,5~m/s\\[4pt]
+    \textit{Tự xóa phiên sau timeout}
+  };
+
+  \draw[arrow, draw=green!50!black] (u1.east) -- (air.west |- u1.east);
+  \draw[arrow, draw=hcmutblue] (u2.east) -- (air.west |- u2.east);
+  \draw[arrow, draw=brown!70!black] (u3.east) -- (air.west |- u3.east);
+  \draw[arrow, draw=teal!75!black, line width=1.1pt] (air.east |- rx_top.west) -- (rx_top.west);
+  \draw[arrow] (rx_top.south) -- (rx_tbl.north);
+\end{tikzpicture}%
+}
+\caption{Cơ chế quét, phân tách định danh và quản lý đồng thời nhiều UAV tại thiết bị thu}
+\label{fig:multi_uav}
+\end{figure}

@@ -1,0 +1,27 @@
+\chapter{Khai báo trách nhiệm và tổng hợp nhánh phát triển}
+\label{appendix:responsibility}
+
+\noindent Báo cáo \textbf{Thiết kế và hiện thực thiết bị nhận dạng từ xa (Remote ID) cho máy bay không người lái dựa trên dữ liệu từ Flight Controller} được xây dựng dựa trên kho mã nguồn \texttt{ESP32-RemoteID} với quy trình cộng tác qua Git gồm nhánh gốc \texttt{upstream} và các nhánh tính năng \texttt{origin}. Nhằm bảo đảm tính minh bạch học thuật, phần đóng góp cụ thể được trình bày rõ như sau:
+
+\medskip
+
+\noindent \textbf{Sinh viên thực hiện -- Trần Việt Hoàng (MSSV: 2211122):}
+\begin{itemize}
+    \item Nghiên cứu tiêu chuẩn ASTM F3411-22a~\cite{ASTM_F3411_22a} (Table~1, Table~8--13, Table~18--20) và giao thức MAVLink v2~\cite{MAVLink_v2}.
+    \item Hiện thực mô-đun \textit{Operator ID} (\texttt{RidOperatorIdEncoder}, nhánh \texttt{feature/operator\_id}).
+    \item Hợp nhất nhánh \texttt{upstream/integration/pr2-system} và hiện thực \textit{Self-ID} (\texttt{RidSelfIdEncoder}), \textit{Message Pack} (\texttt{RidMessagePackEncoder}), \textit{Authentication} đa trang (\texttt{RidAuthEncoder}, \texttt{RidAuthProvider} với ECDSA P-256 / HMAC-SHA256) cùng tích hợp đa trang BLE (nhánh \texttt{feature/authentication\_message}, commit \texttt{60944a5}).
+    \item Thiết kế và hiện thực tầng ăng-ten 2,4~GHz (\texttt{RidAntennaConfig}, điều khiển công suất BLE, \texttt{RidWifiFrameBuilder}, \texttt{RidWifiBroadcaster}, \texttt{Esp32RidWifiTransport} với Wi-Fi Beacon/NAN và coexistence, nhánh \texttt{feature/antenna}, commit \texttt{e29bbcc}).
+    \item Kiểm thử phần cứng thực tế trên M5StickC Plus, phát hiện và vá lỗi \texttt{WIFI\_PS\_MIN\_MODEM}, xây dựng kịch bản giả lập \texttt{tests/mavlink\_sim.py}, chạy 34/34 bộ kiểm thử và biên soạn báo cáo này.
+\end{itemize}
+
+\medskip
+
+\noindent \textbf{Các thành phần kế thừa và tích hợp từ kho \texttt{upstream} (\texttt{KhaiBK/ESP32-RemoteID}):}
+\begin{itemize}
+    \item Khung dự án ban đầu, bộ phân giải MAVLink UART, \texttt{DroneStateV1}, \texttt{MavlinkAdapter}, \texttt{RidLocationMapper}/\texttt{Encoder}, \texttt{RidBasicIdEncoder}, \texttt{RidLocationAgeMonitor}, \texttt{RidBleBroadcaster}, \texttt{Esp32RidBleTransport} và luồng tích hợp \texttt{integration/pr1-operator-id} (\texttt{0d65380}).
+    \item Phân hệ \textit{System Message} (\texttt{RidSystemMapper}/\texttt{Encoder}, \texttt{RidTakeoffSnapshot}, \texttt{RidUtcEvidence}, \texttt{RidSystemTimestampGate}, \texttt{RidSystemLocationPairing}, \texttt{RidLocationL4Diagnostics}) cùng bộ kiểm thử đối chiếu \textit{OpenDroneID Core C} trên nhánh \texttt{integration/pr2-system} (\texttt{f803920}).
+\end{itemize}
+
+\medskip
+
+\noindent \textbf{Giảng viên hướng dẫn -- TS. Lê Trọng Nhân:} Định hướng đề tài, cố vấn kiến trúc hệ thống nhúng và nhận xét, đánh giá kết quả nghiên cứu.

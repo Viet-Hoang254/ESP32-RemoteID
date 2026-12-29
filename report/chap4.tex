@@ -1,0 +1,279 @@
+\section{Kiến trúc chương trình và tổ chức các mô-đun mã nguồn}
+Thay vì đặt toàn bộ logic vào một tệp firmware đơn khối, chương trình \texttt{ESP32-RemoteID} (nhánh tích hợp \texttt{feature/antenna}) được tổ chức theo hướng mô-đun hóa cao gồm \textbf{44 tệp header (\texttt{.h})} trong \texttt{include/}, \textbf{26 tệp nguồn (\texttt{.cpp})} trong \texttt{src/}, \textbf{34 bộ kiểm thử tự động} trong \texttt{tests/} và \textbf{11 tài liệu đặc tả} trong \texttt{docs/}.
+
+Nguyên tắc kiến trúc xuyên suốt khi tổ chức mã nguồn là \textbf{tách biệt hoàn toàn lõi nghiệp vụ C++ chuẩn khỏi thư viện phần cứng ESP32/Arduino}. Nhờ vậy, hơn 85\% khối lượng mã nguồn (phân giải MAVLink, giám sát tuổi mẫu, chốt điểm cất cánh, 6 bộ mã hóa ASTM, ký số HMAC, bộ lập lịch BLE/Wi-Fi và bộ dựng khung 802.11) có thể biên dịch độc lập bằng trình biên dịch \texttt{g++} trên máy tính để kiểm chứng hồi quy từng byte với \textit{OpenDroneID Core C}. Hình~\ref{fig:codebase_map} minh họa bản đồ phân cụm toàn bộ các mô-đun mã nguồn của dự án.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % Root node
+  \node[startstop, text width=7.2cm, minimum height=0.95cm] (root) at (5.4,4.9) {\textbf{Kho mã nguồn \texttt{ESP32-RemoteID}}\\PlatformIO (\texttt{espressif32} v6.12 / ESP-IDF v4.4.7)};
+
+  % Row 1: 3 clusters
+  \node[process, text width=4.85cm, minimum height=2.35cm, align=left] (c1) at (0.0,2.1) {
+    \textbf{Cụm 1: Nhập liệu \& Trạng thái}\\[3pt]
+    \scriptsize\texttt{• src/main.cpp} (Điều phối)\\
+    \texttt{• DroneState.h} (\texttt{DroneStateV1})\\
+    \texttt{• MavlinkAdapter.h/.cpp}\\
+    \texttt{• RidTakeoffMavlink.h}
+  };
+  \node[data, text width=4.95cm, minimum height=2.35cm, align=left] (c2) at (5.4,2.1) {
+    \textbf{Cụm 2: An toàn, Thời gian \& System}\\[3pt]
+    \scriptsize\texttt{• RidLocationAgeMonitor.h/.cpp}\\
+    \texttt{• RidTakeoffSnapshot.h/.cpp}\\
+    \texttt{• RidUtcEvidence.h/.cpp}\\
+    \texttt{• RidSystemTimestampGate.h/.cpp}\\
+    \texttt{• RidSystemLocationPairing.h/.cpp}\\
+    \texttt{• RidLocationL4Diagnostics.h/.cpp}
+  };
+  \node[secbox, text width=4.85cm, minimum height=2.35cm, align=left] (c3) at (10.8,2.1) {
+    \textbf{Cụm 3: Codec ASTM \& Mật mã}\\[3pt]
+    \scriptsize\texttt{• RidBasicId / OperatorId / SelfId}\\
+    \texttt{• RidLocationMapper / Encoder}\\
+    \texttt{• RidSystemMapper / Encoder}\\
+    \texttt{• RidMessagePackEncoder.h/.cpp}\\
+    \texttt{• RidAuthEncoder / AuthProvider}
+  };
+
+  % Row 2: 3 clusters
+  \node[action, text width=4.85cm, minimum height=2.2cm, align=left] (c4) at (0.0,-1.4) {
+    \textbf{Cụm 4: Lập lịch \& Khung RF}\\[3pt]
+    \scriptsize\texttt{• RidBleBroadcaster.h/.cpp}\\
+    \texttt{• RidBlePublicationTiming.h}\\
+    \texttt{• RidWifiBroadcaster.h/.cpp}\\
+    \texttt{• RidWifiFrameBuilder.h/.cpp}\\
+    \texttt{• RidSystemBleProvider.h/.cpp}
+  };
+  \node[hwbox, text width=4.95cm, minimum height=2.2cm, align=left] (c5) at (5.4,-1.4) {
+    \textbf{Cụm 5: Driver Phần cứng \& Cấu hình}\\[3pt]
+    \scriptsize\texttt{• Esp32RidBleTransport.h/.cpp}\\
+    \texttt{• Esp32RidWifiTransport.h/.cpp}\\
+    \texttt{• Rid*Config.h} (Basic, Op, Self, Auth, Sys, Antenna)\\
+    \texttt{• platformio.ini} (2 môi trường)
+  };
+  \node[appbox, text width=4.85cm, minimum height=2.2cm, align=left] (c6) at (10.8,-1.4) {
+    \textbf{Cụm 6: Kiểm thử \& Mô phỏng HIL}\\[3pt]
+    \scriptsize\texttt{• tests/mavlink\_sim.py} (HIL)\\
+    \texttt{• 34 bộ tests/run\_*.py}\\
+    \texttt{• Đối chiếu OpenDroneID Core C}\\
+    \texttt{• 11 tài liệu docs/*.md}
+  };
+
+  % Tree edges
+  \draw[arrow] (root.south) -- ++(0,-0.35) -| (c1.north);
+  \draw[arrow] (root.south) -- (c2.north);
+  \draw[arrow] (root.south) -- ++(0,-0.35) -| (c3.north);
+  \draw[darrow] (c1.south) -- (c4.north);
+  \draw[darrow] (c2.south) -- (c5.north);
+  \draw[darrow] (c3.south) -- (c6.north);
+\end{tikzpicture}%
+}
+\caption{Bản đồ tổ chức chương trình và phân cụm 6 nhóm mô-đun mã nguồn (44 header, 26 tệp nguồn)}
+\label{fig:codebase_map}
+\end{figure}
+
+Sự tách lớp giữa phần lõi độc lập phần cứng và tầng nền tảng ESP32 được ràng buộc chặt chẽ bằng các lớp giao diện trừu tượng (\textit{Abstract Interfaces}) như biểu diễn trong sơ đồ phụ thuộc mô-đun tại Hình~\ref{fig:module_deps}. Trong môi trường kiểm thử trên máy tính host, các bộ test chỉ cần truyền vào lớp giả lập (\textit{Mock Transport}) kế thừa \texttt{RidBleTransport} hoặc \texttt{RidWifiTransport} để kiểm tra toàn bộ thuật toán lập lịch, đếm khung, đóng băng trang và định dạng khung 802.11 mà không cần phần cứng ESP32.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.97\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % ---- ZONE 1: HARDWARE-INDEPENDENT CORE ----
+  \node[process, text width=3.1cm, minimum height=1.0cm] (mav) at (0.6,2.75) {\texttt{MavlinkAdapter}\\Parser MAVLink v2};
+  \node[data, text width=3.0cm, minimum height=1.0cm] (st) at (4.7,2.75) {\texttt{DroneStateV1}\\Chuẩn hóa trạng thái};
+  \node[data, text width=3.4cm, minimum height=1.0cm] (safe) at (9.1,2.75) {\texttt{AgeMonitor} + \texttt{Takeoff}\\+ \texttt{TimestampGate}};
+
+  \node[secbox, text width=3.55cm, minimum height=1.05cm] (cod) at (2.1,0.55) {6 Codec ASTM (25~B)\\+ \texttt{MessagePackEncoder}};
+  \node[secbox, text width=3.45cm, minimum height=1.05cm] (auth) at (6.7,0.55) {\texttt{RidAuthProvider}\\(Kế thừa \texttt{RidAuthSource})};
+  \node[action, text width=3.35cm, minimum height=1.0cm] (bleb) at (11.4,1.25) {\texttt{RidBleBroadcaster}\\Lập lịch BLE 31~B};
+  \node[action, text width=3.35cm, minimum height=1.0cm] (wifib) at (11.4,-0.25) {\texttt{RidWifiBroadcaster}\\+ \texttt{WifiFrameBuilder}};
+
+  \begin{scope}[on background layer]
+    \node[groupbox, fill=softblue!18, fit=(mav)(st)(safe)(cod)(auth)(bleb)(wifib), inner sep=10pt, label={[font=\footnotesize\bfseries, text=hcmutblue]above:Vùng Lõi C++ Độc Lập Phần Cứng (Biên dịch \& kiểm thử trực tiếp trên Host + ESP32)}] (core) {};
+  \end{scope}
+
+  % ---- BOUNDARY INTERFACES ----
+  \node[draw=red!65!black, thick, rounded corners=3pt, fill=softred, text width=3.8cm, align=center, minimum height=0.7cm] (if_ble) at (3.2,-2.1) {\textbf{Interface:} \texttt{RidBleTransport}};
+  \node[draw=red!65!black, thick, rounded corners=3pt, fill=softred, text width=3.9cm, align=center, minimum height=0.7cm] (if_wifi) at (10.2,-2.1) {\textbf{Interface:} \texttt{RidWifiTransport}};
+
+  % ---- ZONE 2: PLATFORM IMPLEMENTATIONS ----
+  \node[hwbox, text width=3.75cm, minimum height=1.1cm] (esp_ble) at (1.15,-3.75) {\texttt{Esp32RidBleTransport}\\Bluedroid GAP (+9~dBm)};
+  \node[appbox, text width=3.15cm, minimum height=1.1cm] (mock_ble) at (5.15,-3.75) {\texttt{MockBleTransport}\\(Host Unit Tests)};
+  \node[hwbox, text width=3.9cm, minimum height=1.1cm] (esp_wifi) at (9.1,-3.75) {\texttt{Esp32RidWifiTransport}\\\texttt{esp\_wifi\_80211\_tx} + Coex};
+  \node[appbox, text width=3.25cm, minimum height=1.1cm] (mock_wifi) at (13.15,-3.75) {\texttt{MockWifiTransport}\\(Core C Decode Test)};
+
+  % Edges
+  \draw[arrow] (mav) -- (st);
+  \draw[arrow] (st) -- (safe);
+  \draw[arrow] (safe.south) -- ++(0,-0.25) -| (cod.north);
+  \draw[arrow] (safe.south) -- ++(0,-0.25) -| (auth.north);
+  \draw[arrow] (cod.east) -- (auth.west);
+  \draw[arrow] (auth.east) -- ++(0.35,0) |- (bleb.west);
+  \draw[arrow] (auth.east) -- ++(0.35,0) |- (wifib.west);
+
+  \draw[darrow] (bleb.west) -- ++(-0.35,0) |- (6.7,-1.25) -| (if_ble.north);
+  \draw[darrow] (wifib.south) -- ++(0,-0.45) -| (if_wifi.north);
+  \draw[arrow] (esp_ble.north) -- (if_ble.south west);
+  \draw[arrow] (mock_ble.north) -- (if_ble.south east);
+  \draw[arrow] (esp_wifi.north) -- (if_wifi.south west);
+  \draw[arrow] (mock_wifi.north) -- (if_wifi.south east);
+\end{tikzpicture}%
+}
+\caption{Biểu đồ phụ thuộc mô-đun và ranh giới trừu tượng hóa phần cứng (Hardware Abstraction)}
+\label{fig:module_deps}
+\end{figure}
+
+Bảng~\ref{tab:module_catalog} tóm lược chức năng và phạm vi kiểm chứng của từng cụm mô-đun trong chương trình.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.2}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Tổng hợp 6 cụm mô-đun mã nguồn, trách nhiệm kiến trúc và phạm vi kiểm thử}
+\label{tab:module_catalog}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{2.25cm}|>{\raggedright\arraybackslash}m{4.7cm}|>{\raggedright\arraybackslash}m{4.45cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Cụm mô-đun} & \centering\textbf{Tệp tiêu biểu} & \centering\textbf{Trách nhiệm cốt lõi} & \centering\arraybackslash\textbf{Môi trường chạy} \\ \hline
+Nhập liệu \& Trạng thái & \texttt{main.cpp}, \texttt{DroneState.h}, \texttt{MavlinkAdapter.cpp} & Đọc UART2/USB0, lọc \texttt{sysid/compid}, cập nhật \texttt{DroneStateV1}. & Host C++ \& ESP32 \\ \hline
+An toàn \& Thời gian & \texttt{RidLocationAgeMonitor}, \texttt{RidTakeoffSnapshot}, \texttt{RidSystemTimestampGate} & Chặn tọa độ quá hạn, chốt điểm cất cánh, kiểm định chứng cứ UTC. & Host C++ \& ESP32 \\ \hline
+Codec ASTM \& Mật mã & 6 lớp \texttt{*Encoder}, \texttt{RidMessagePackEncoder}, \texttt{RidAuthProvider} & Đóng gói bit-exact 25~B / Pack; ký ECDSA P-256 \& HMAC-SHA256. & Host (HMAC) \& ESP32 (ECDSA) \\ \hline
+Lập lịch \& Khung RF & \texttt{RidBleBroadcaster}, \texttt{RidWifiBroadcaster}, \texttt{RidWifiFrameBuilder} & Xoay vòng BLE (\texttt{BUR0060}), dựng khung 802.11 Beacon \& NAN. & Host C++ \& ESP32 \\ \hline
+Driver Phần cứng & \texttt{Esp32RidBleTransport}, \texttt{Esp32RidWifiTransport} & Giao tiếp Bluedroid GAP, \texttt{esp\_wifi\_80211\_tx}, cấu hình cộng sinh RF. & Chỉ ESP32 \\ \hline
+Giả lập \& Kiểm thử & \texttt{tests/mavlink\_sim.py}, 34 kịch bản \texttt{tests/run\_*.py} & Bơm MAVLink v2 HIL và kiểm chứng đối chiếu \textit{OpenDroneID Core C}. & PC Host (Python/C++) \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Luồng thực thi chương trình và quản lý tài nguyên}
+Chương trình trên ESP32 vận hành theo mô hình \textbf{vòng lặp đơn phi-chặn (\textit{non-blocking event loop})} chạy trên \texttt{loopTask} của FreeRTOS, phối hợp với các ngắt phần cứng UART và callback bất đồng bộ từ ngăn xếp Bluedroid trên Core~0. Hình~\ref{fig:main_loop} thể hiện luồng thực thi từ lúc khởi động cho đến vòng lặp phục vụ liên tục trong \texttt{src/main.cpp}.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % Phase 1: Startup
+  \node[startstop, text width=3.4cm] (boot) at (0,3.2) {Khởi động ESP32\\\texttt{setup()}};
+  \node[process, text width=3.9cm, minimum height=1.25cm] (st1) at (4.8,3.2) {Mở \texttt{Serial} (115200)\\Khởi tạo \texttt{ridBleBroadcaster}\\Mở \texttt{FCSerial} (UART2, G33)};
+  \node[secbox, text width=5.3cm, minimum height=1.25cm] (st2) at (10.7,3.2) {{\scriptsize\texttt{initExtendedRidAndAntennaOnce()}}\\(Chạy 1 lần đầu \texttt{loop()})\\Khởi tạo Auth + Wi-Fi + OpID};
+
+  % Phase 2: Main Non-blocking Loop
+  \node[process, text width=2.45cm, minimum height=1.2cm] (lp1) at (0.3,0.4) {\textbf{Bước 1}\\Đọc byte UART2\\(+ USB0 nếu HIL)};
+  \node[process, text width=2.45cm, minimum height=1.2cm] (lp2) at (3.35,0.4) {\textbf{Bước 2}\\Parse MAVLink v2\\$\rightarrow$ \texttt{DroneStateV1}};
+  \node[data, text width=2.55cm, minimum height=1.2cm] (lp3) at (6.5,0.4) {\textbf{Bước 3}\\Cập nhật Age,\\Takeoff \& UTC};
+  \node[action, text width=2.65cm, minimum height=1.2cm] (lp4) at (9.7,0.4) {\textbf{Bước 4}\\Tick Auth, BLE\\\& Wi-Fi Broadcaster};
+  \node[appbox, text width=2.3cm, minimum height=1.2cm] (lp5) at (12.8,0.4) {\textbf{Bước 5}\\In chẩn đoán\\mỗi 5~giây};
+
+  % Async ISR / Callbacks
+  \node[hwbox, text width=5.6cm, minimum height=0.85cm] (cb) at (9.7,-1.55) {\textbf{Sự kiện bất đồng bộ (Core 0 / ISR)}\\Callback Bluedroid GAP (\texttt{ADV\_DATA\_SET}, \texttt{ADV\_START})\\\& Bộ cộng sinh RF chia sẻ ăng-ten BLE/Wi-Fi};
+
+  \begin{scope}[on background layer]
+    \node[groupbox, fill=softgreen!18, fit=(lp1)(lp2)(lp3)(lp4)(lp5), inner sep=8pt, label={[font=\scriptsize\bfseries, text=green!45!black]above:Vòng lặp chính phi-chặn \texttt{loop()} (Zero dynamic allocation)}] (lbox) {};
+  \end{scope}
+
+  \draw[arrow] (boot) -- (st1);
+  \draw[arrow] (st1) -- (st2);
+  \draw[arrow] (st2.south) -- ++(0,-0.45) -| (lp1.north);
+  \draw[arrow] (lp1) -- (lp2);
+  \draw[arrow] (lp2) -- (lp3);
+  \draw[arrow] (lp3) -- (lp4);
+  \draw[arrow] (lp4) -- (lp5);
+  \draw[arrow] (lp5.south) -- ++(0,-0.4) -| (lp1.south);
+  \draw[biarrow, draw=brown!70!black] (lp4.south) -- (cb.north);
+\end{tikzpicture}%
+}
+\caption{Luồng thực thi chương trình từ \texttt{setup()} đến vòng lặp chính phi-chặn \texttt{loop()} trên ESP32}
+\label{fig:main_loop}
+\end{figure}
+
+Ba quyết định kiến trúc quan trọng trong luồng thực thi giúp chương trình đạt độ ổn định cao trên vi điều khiển tài nguyên hạn chế:
+\begin{itemize}[leftmargin=1.5em,itemsep=3pt]
+    \item \textbf{Bảo toàn cấu trúc \texttt{setup()} và khởi tạo trễ có kiểm soát:} Hàm \texttt{setup()} chỉ giữ các bước tối thiểu (mở \texttt{Serial}, khởi tạo BLE, mở \texttt{FCSerial}) nhằm bảo đảm tương thích tuyệt đối với bộ kiểm thử hồi quy kích thước bộ đệm UART (\texttt{run\_uart\_rx\_buffer\_tests.py}). Toàn bộ phần mở rộng (khởi tạo \texttt{RidAuthProvider}, nạp \texttt{Operator ID} cho Wi-Fi độc lập với cờ BLE, và khởi tạo \texttt{RidWifiBroadcaster}) được tách vào hàm \texttt{initExtendedRidAndAntennaOnce()} chạy một lần duy nhất ở đầu \texttt{loop()}.
+    \item \textbf{Không cấp phát bộ nhớ động trong vòng lặp nóng:} Tất cả bộ đệm khung (25~byte bản tin đơn, 31~byte khung BLE, 228~byte Message Pack, 512~byte khung 802.11 thô và tập trang \texttt{frozenPages}) đều khai báo tĩnh trong thành viên lớp, triệt tiêu hoàn toàn nguy cơ phân mảnh heap khi vận hành liên tục nhiều giờ.
+    \item \textbf{Chủ động tắt màn hình LCD trên M5StickC Plus:} Firmware không gọi \texttt{M5.begin()} và không khởi tạo bộ đệm khung LCD ST7789V2 nhằm tiết kiệm hàng chục kilobyte SRAM, giảm tải CPU và tránh độ trễ bus SPI làm trễ lịch phát BLE/Wi-Fi.
+\end{itemize}
+
+\section{Hiện thực các thành phần kỹ thuật cốt lõi}
+Thay vì liệt kê từng dòng mã nguồn, mục này tập trung phân tích các cơ chế hiện thực trọng tâm quyết định tính đúng đắn, an toàn và ổn định của thiết bị.
+
+\subsection{Phân giải MAVLink v2 và tách hai chế độ nhập liệu UAV / HIL}
+Mô-đun \texttt{MavlinkAdapter} sử dụng máy trạng thái phân giải từng byte của thư viện MAVLink v2 (\texttt{mavlink\_parse\_char}) và lọc nghiêm ngặt nguồn phát \texttt{sysid = 1}, \texttt{compid = 1} để tránh nhiễu từ các thiết bị phụ trên cùng đường bus telemetry. Khi chuyển đổi vận tốc NED sang chuẩn ASTM, thành phần ngang được tính bằng $v_h = 0{,}01\sqrt{v_x^2 + v_y^2}$, hướng chuyển động mặt đất $\theta = \text{atan2}(v_y, v_x)$ quy về $[0^\circ, 360^\circ)$, và thành phần đứng đảo dấu $-0{,}01 v_z$ do quy ước dương hướng lên của ASTM ngược với trục Down của NED.
+
+Trong vòng lặp thu byte của \texttt{src/main.cpp}, luồng đọc cổng \texttt{Serial} (USB--UART0) được điều khiển bằng cờ tiền xử lý \texttt{RID\_USB\_MAVLINK\_INPUT}. Ở cấu hình mặc định triển khai trên UAV (\texttt{env:m5stick-c}, cờ bằng \texttt{0}), nhánh đọc USB0 bị loại bỏ ngay từ lúc biên dịch để thiết bị chỉ nhận độc quyền từ \texttt{UART2} (\texttt{GPIO33}). Khi kiểm thử HIL trên bàn (\texttt{env:m5stick-c-hil}, cờ bằng \texttt{1}), ESP32 đọc đồng thời byte từ cả \texttt{FCSerial} và \texttt{Serial}, đi chung vào đúng một hàm \texttt{processMavlinkByte()} nên toàn bộ pipeline xử lý phía sau hoàn toàn đồng nhất.
+
+\subsection{Kiểm định độ tuổi mẫu vị trí, chốt điểm cất cánh và cổng UTC}
+Nhóm mô-đun an toàn (\texttt{RidLocationAgeMonitor}, \texttt{RidTakeoffSnapshot}, \texttt{RidUtcEvidence}, \texttt{RidSystemTimestampGate}, \texttt{RidSystemLocationPairing}) được hiện thực theo triết lý \textit{phòng thủ theo chiều sâu}:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item Mỗi mẫu vị trí chỉ được phép đi qua lớp mã hóa \textit{Location/Vector} nếu vừa có tuổi nhận cục bộ \texttt{rxAge < 1000~ms} vừa không vi phạm ràng buộc độ lệch đồng hồ \texttt{SYSTEM\_TIME} ($\Delta t \in [0, 1000]$~ms).
+    \item Ngay khi \texttt{HEARTBEAT} báo trạng thái \texttt{ARMED} và tọa độ/độ cao HAE đều hợp lệ, \texttt{RidTakeoffSnapshot} khóa cứng điểm cất cánh (\texttt{state = LOCKED}) làm gốc tính độ cao tương đối \textit{Above Takeoff} và dự phòng cho \textit{System Message}.
+    \item Với \textit{System Message}, chính sách mặc định \texttt{RID\_SYSTEM\_BLE\_TX\_MODE = 0 (OFF)} bảo đảm hệ thống không phát tọa độ điểm cất cánh chưa được xác thực nguồn UTC độc lập (\texttt{BUR0030 = OPEN}), đồng thời vẫn vận hành đầy đủ bộ chẩn đoán để kiểm chứng ghép cặp vị trí (\textit{Location--System Pairing}).
+\end{itemize}
+
+\subsection{Hiện thực 6 bộ mã hóa ASTM F3411-22a và ký số đa trang \texttt{RidAuthProvider}}
+Sáu lớp mã hóa (\texttt{RidBasicIdEncoder}, \texttt{RidLocationEncoder}, \texttt{RidAuthEncoder}, \texttt{RidSelfIdEncoder}, \texttt{RidSystemEncoder}, \texttt{RidOperatorIdEncoder}) ghi trực tiếp từng trường theo thứ tự byte \textit{Little-Endian} bằng các hàm dịch bit tường minh, loại bỏ sự phụ thuộc vào cấu trúc căn lề (\textit{struct padding}) của trình biên dịch. Các chuỗi định danh như \textit{Operator ID} (\texttt{"VN.OP2026840001"}) và \textit{Self-ID} được kiểm tra chặt từng byte nằm trong dải ASCII in được (\texttt{0x20}--\texttt{0x7E}) và đúng giới hạn độ dài trước khi đệm \texttt{0x00}.
+
+Với mô-đun xác thực \texttt{RidAuthProvider}, điểm hiện thực cốt lõi nằm ở hai cơ chế:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Ký số kép đa nền tảng:} Trên ESP32 (nơi có sẵn \texttt{mbedtls}), hàm \texttt{signDigest()} nạp đường cong \texttt{MBEDTLS\_ECP\_DP\_SECP256R1}, gọi \texttt{mbedtls\_ecdsa\_sign\_det\_ext()} (tất định theo RFC~6979) kết hợp hàm thích ứng nguồn ngẫu nhiên phần cứng \texttt{esp\_fill\_random} để tạo chữ ký 64~byte ($r \parallel s$, 4~trang). Trên máy tính host hoặc khi chọn chế độ nhẹ (\texttt{RID\_AUTH\_SIGNING\_MODE = 2}), hệ thống chuyển mượt sang cài đặt HMAC-SHA256 thuần C++ tạo thẻ 32~byte (2~trang).
+    \item \textbf{Đóng băng tập trang tuân thủ \texttt{BUR0060}:} Ngay sau khi ký xong tại thời điểm $t_{\text{ASTM}}$, toàn bộ các trang $0 \dots N-1$ được mã hóa sẵn vào mảng tĩnh \texttt{frozenPages}. Bộ phát BLE chỉ tăng \texttt{msg\_counter} của bản tin Auth đúng một lần khi \texttt{isStartingNewPageSet()} trả về \texttt{true} (Page~0) và giữ nguyên bộ đếm này cho đến khi phát xong trang cuối cùng, sau đó mới cho phép làm mới thế hệ chữ ký kế tiếp (\texttt{refreshIntervalMs = 5000~ms}).
+\end{enumerate}
+
+\subsection{Hiện thực tầng phát sóng kép BLE/Wi-Fi và xử lý cộng sinh RF}
+Tầng điều khiển phần cứng gồm hai trình điều khiển song song:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{\texttt{Esp32RidBleTransport}:} Khởi tạo Bluedroid GAP với chế độ quảng bá không kết nối \texttt{ADV\_TYPE\_NONCONN\_IND} trên 3 kênh 37/38/39, đặt công suất tối đa \texttt{ESP\_PWR\_LVL\_P9} (+9~dBm) cho tất cả vai trò quảng bá, và đồng bộ thời điểm cập nhật payload thông qua chuỗi callback bất đồng bộ để đo chính xác thời gian lưu khung (\textit{dwell time}) cũng như khoảng cách giữa các lần phát (\textit{publication gap}).
+    \item \textbf{\texttt{RidWifiFrameBuilder} \& \texttt{Esp32RidWifiTransport}:} Dựng hoàn chỉnh khung IEEE~802.11 thô ngay trong bộ đệm tĩnh (gồm tiêu đề MAC 24~byte, trường cố định, SSID, Vendor-Specific IE \texttt{0xDD} mang OUI \texttt{FA:0B:BC} cho Beacon; hoặc khung Action \texttt{0xD000} mang NAN Service Descriptor \texttt{88:69:19:9D:92:09} cho Wi-Fi NAN) và phát trực tiếp qua \texttt{esp\_wifi\_80211\_tx(..., false)} ở kênh~6.
+    \item \textbf{Khắc phục lỗi cộng sinh RF trên ESP-IDF v4.4:} Trong thực nghiệm trên M5StickC Plus, khi cả BLE và Wi-Fi cùng bật, việc gọi \texttt{esp\_wifi\_set\_ps(WIFI\_PS\_NONE)} khiến tác vụ Wi-Fi gọi \texttt{abort()} tại core~0 vì vi phạm ràng buộc chia sẻ ăng-ten. Do đó, trình điều khiển đã được sửa có điều kiện tiền xử lý: khi bật \texttt{CONFIG\_SW\_COEXIST\_ENABLE} hoặc \texttt{CONFIG\_BT\_ENABLED}, Wi-Fi bắt buộc đặt về \texttt{WIFI\_PS\_MIN\_MODEM} kết hợp \texttt{esp\_coex\_preference\_set(ESP\_COEX\_PREFER\_BALANCE)} để cả hai ngăn xếp vận hành cân bằng với 0 lỗi.
+\end{itemize}
+
+\subsection{Hiện thực bộ giả lập HIL và hạ tầng kiểm thử đối chiếu Core C}
+Kịch bản \texttt{tests/mavlink\_sim.py} được viết gọn bằng Python~3 chỉ dùng thư viện \texttt{pyserial} sẵn có của PlatformIO (không cần cài đặt \texttt{pymavlink}), tự cài đặt thuật toán đóng khung MAVLink v2, cắt byte 0 cuối payload và kiểm tra CRC-16/MCRF4XX. Tùy chọn \texttt{--show-rx} mở luồng đọc song song trên chính cổng \texttt{COM3} để hiển thị đồng thời trạng thái bơm quỹ đạo và các dòng log \texttt{ESP32>} trên cùng một cửa sổ dòng lệnh.
+
+Song song đó, thư mục \texttt{tests/} chứa 34 kịch bản \texttt{run\_*.py} cho phép biên dịch từng cụm mô-đun lõi cùng mã nguồn tham chiếu \textit{OpenDroneID Core C} trên máy tính host, kiểm tra từ tính chính xác từng bit của 6 loại bản tin, đóng gói Message Pack, giải mã khung 802.11 Beacon/NAN, cho tới các kịch bản biên về tuổi mẫu, trượt đồng hồ và ngoại lệ biên dịch.
+
+\section{Quản lý cấu hình biên dịch và định danh hệ thống}
+Mọi thông số cấu hình biên dịch được tập trung trong \texttt{platformio.ini} (chi tiết cấu hình đầy đủ và lệnh thao tác được trình bày tại Phụ lục~\ref{appendix:guide}) và các tệp \texttt{include/Rid*Config.h}. Bảng~\ref{tab:flags} và Bảng~\ref{tab:static_cfg} tổng hợp các cờ biên dịch và giá trị mặc định đang áp dụng trên hệ thống.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.18}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Tổng hợp các cờ biên dịch chính điều khiển hành vi firmware}
+\label{tab:flags}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{5.85cm}|>{\centering\arraybackslash}m{1.55cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Tên cờ biên dịch} & \textbf{Mặc định} & \centering\arraybackslash\textbf{Ý nghĩa và miền giá trị} \\ \hline
+\texttt{RID\_USB\_MAVLINK\_INPUT} & \texttt{0} & \texttt{0}: chỉ đọc UART2 (Pixhawk -- \texttt{env:m5stick-c}); \texttt{1}: bật thêm USB--UART0 cho HIL (\texttt{env:m5stick-c-hil}). \\ \hline
+\texttt{RID\_BLE\_LEGACY\_ENABLED} & \texttt{1} & Bật/tắt tầng phát sóng BLE 4.x Legacy. \\ \hline
+\texttt{RID\_WIFI\_BROADCAST\_ENABLED} & \texttt{1} & Bật/tắt tầng phát sóng Wi-Fi 2,4~GHz (Beacon \& NAN). \\ \hline
+\texttt{RID\_WIFI\_CHANNEL} & \texttt{6} & Kênh Wi-Fi 2,4~GHz (1--13; mặc định kênh xã hội~6). \\ \hline
+\texttt{RID\_WIFI\_TX\_POWER\_QDBM} & \texttt{78} & Công suất Wi-Fi yêu cầu (0,25~dBm/đơn vị; 78 = 19,5~dBm). \\ \hline
+\texttt{RID\_ANTENNA\_BLE\_TX\_POWER\_LEVEL} & \texttt{7} & Mức công suất BLE (0 = $-12$~dBm \dots\ 7 = $+9$~dBm). \\ \hline
+\texttt{RID\_AUTH\_SIGNING\_MODE} & \texttt{1} & \texttt{1}: ECDSA P-256 trên ESP32 / HMAC host; \texttt{2}: HMAC-SHA256. \\ \hline
+\texttt{RID\_SYSTEM\_BLE\_TX\_MODE} & \texttt{0} & \texttt{0}: OFF; \texttt{1}: STRICT (cần UTC chuẩn); \texttt{2}: EXPLICIT\_LAB\_TX. \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.18}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Cấu hình định danh và xác thực phát triển mặc định trong \texttt{include/Rid*Config.h}}
+\label{tab:static_cfg}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{4.15cm}|>{\raggedright\arraybackslash}m{4.05cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Tệp cấu hình} & \centering\textbf{Giá trị mặc định} & \centering\arraybackslash\textbf{Mô tả theo chuẩn ASTM F3411-22a} \\ \hline
+\texttt{RidBasicIdConfig.h} & \texttt{ID\_TYPE=1}, \texttt{UA=2}, \texttt{"TEST4DEV1"} & Số sê-ri phát triển (Serial Number), loại phương tiện trực thăng/đa cánh quạt. \\ \hline
+\texttt{RidOperatorIdConfig.h} & \texttt{TYPE=0}, \texttt{"VN.OP2026840001"} & Mã định danh nhà khai thác (CAA Operator ID, 15~byte ASCII in được). \\ \hline
+\texttt{RidSelfIdConfig.h} & \texttt{TYPE=0}, \texttt{"ESP32 RemoteID UAV"} & Mô tả văn bản tùy chọn của chuyến bay (18~byte ASCII). \\ \hline
+\texttt{RidAuthConfig.h} & \texttt{AUTH\_TYPE=1}, khóa 32~byte & Chữ ký \textit{UAS ID Signature} bằng ECDSA P-256 (64~byte, 4~trang, làm mới 5~s). \\ \hline
+\end{tabularx}
+\end{table}

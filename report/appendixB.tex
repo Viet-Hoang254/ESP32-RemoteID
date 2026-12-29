@@ -1,0 +1,112 @@
+\chapter{Hướng dẫn vận hành, cấu hình và danh mục kiểm thử}
+\label{appendix:guide}
+
+\section{Cấu hình môi trường biên dịch \texttt{platformio.ini}}
+Tệp \texttt{platformio.ini} tách rõ hai môi trường biên dịch: \texttt{env:m5stick-c} (mặc định triển khai trên UAV, chỉ đọc \texttt{UART2}) và \texttt{env:m5stick-c-hil} (kiểm thử HIL song công qua \texttt{USB--UART0}), sử dụng bảng phân vùng \texttt{huge\_app.csv} (3,0~MB App).
+
+\begin{lstlisting}[language={},caption={Cấu hình hai môi trường trong tệp \texttt{platformio.ini}},label={lst:pio_cfg}]
+[platformio]
+default_envs = m5stick-c
+
+[env:m5stick-c]          ; Mac dinh: chi doc UART2 (GPIO33) tu Flight Controller
+platform = espressif32
+board = m5stick-c
+framework = arduino
+board_build.partitions = huge_app.csv
+monitor_speed = 115200
+build_flags =
+    -D RID_LOCATION_L4_DIAGNOSTIC=0
+    -D RID_SYSTEM_LAB_POLICY=0
+    -D RID_SYSTEM_BLE_TX_MODE=0
+    -D RID_SYSTEM_BLE_LAB_TX_OPT_IN=0
+    -D RID_TRANSPORT_DIAGNOSTIC=0
+    -D RID_UART_RX_BUFFER_4096_EXPERIMENT=0
+    -D RID_SYSTEM_TIME_EVIDENCE_DIAGNOSTIC=0
+    -D RID_USB_MAVLINK_INPUT=0
+
+[env:m5stick-c-hil]      ; Kiem thu HIL song cong qua USB-UART0 (COM3)
+extends = env:m5stick-c
+build_unflags = -D RID_USB_MAVLINK_INPUT=0
+build_flags =
+    ${env:m5stick-c.build_flags}
+    -D RID_USB_MAVLINK_INPUT=1
+\end{lstlisting}
+
+\section{Hướng dẫn biên dịch, nạp firmware và chạy giả lập HIL}
+Các lệnh sau được thực thi tại thư mục gốc \texttt{ESP32-RemoteID} (nếu \texttt{pio} chưa nằm trong \texttt{PATH}, gọi trực tiếp \texttt{\%USERPROFILE\%\textbackslash.platformio\textbackslash penv\textbackslash Scripts\textbackslash platformio.exe}):
+
+\begin{lstlisting}[language=bash,caption={Các lệnh biên dịch, nạp firmware và chạy kịch bản giả lập MAVLink v2},label={lst:pio_cmds}]
+# 1. Bien dich & nap ban mac dinh UAV (chi doc UART2 GPIO33)
+pio run -e m5stick-c -t upload
+
+# 2. Nap ban kiem thu HIL (doc them MAVLink v2 qua USB-UART0 COM3)
+pio run -e m5stick-c-hil -t upload
+
+# 3. Chay gia lap HIL 2 song cong 1 cap USB-C (vua bom GPS vua hien log ESP32>)
+python tests/mavlink_sim.py --port COM3 --show-rx
+
+# 4. Chay gia lap HIL 1 qua CP2102 (COM4) va mo monitor rieng tren COM3
+python tests/mavlink_sim.py --port COM4
+pio device monitor
+\end{lstlisting}
+
+Các tham số dòng lệnh của \texttt{tests/mavlink\_sim.py} được tóm tắt tại Bảng~\ref{tab:sim_args}.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.18}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Danh sách tham số dòng lệnh của \texttt{tests/mavlink\_sim.py}}
+\label{tab:sim_args}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{3.0cm}|>{\centering\arraybackslash}m{2.6cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Tham số} & \textbf{Mặc định} & \centering\arraybackslash\textbf{Mô tả} \\ \hline
+\texttt{--port} & \texttt{COM4} & Tên cổng COM nối tới CP2102 hoặc M5StickC Plus (\texttt{COM3}). \\ \hline
+\texttt{--baud} & \texttt{115200} & Tốc độ truyền UART (bps). \\ \hline
+\texttt{--lat}, \texttt{--lon} & \texttt{10.7721095}, \texttt{106.6578910} & Tọa độ tâm quỹ đạo (mặc định: ĐH Bách Khoa TP.HCM, Q.10). \\ \hline
+\texttt{--radius} & \texttt{30.0} & Bán kính vòng bay tròn (m). \\ \hline
+\texttt{--alt} & \texttt{35.0} & Độ cao bay hành trình AGL (m). \\ \hline
+\texttt{--speed} & \texttt{5.0} & Vận tốc ngang (m/s). \\ \hline
+\texttt{--arm-delay} & \texttt{2.0} & Thời gian chờ ở trạng thái \texttt{DISARMED} trước khi \texttt{ARMED} (s). \\ \hline
+\texttt{--duration} & \texttt{0.0} & Thời lượng chạy tính bằng giây (\texttt{0} = chạy tới khi bấm \texttt{Ctrl+C}). \\ \hline
+\texttt{--show-rx} & \textit{Tắt} & In trực tiếp các dòng log \texttt{ESP32>} nhận được trên cùng cổng COM. \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Danh mục đầy đủ 34 bộ kiểm thử tự động trên host}
+Bảng~\ref{tab:all_34_tests} liệt kê toàn bộ 34 kịch bản kiểm thử tự động nằm trong thư mục \texttt{tests/}, phân chia theo hai nhóm chức năng lớn.
+
+\begin{table}[H]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\caption{Danh mục 34 bộ kiểm thử tự động trong thư mục \texttt{tests/}}
+\label{tab:all_34_tests}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{7.1cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\textbf{Nhóm Codec, BLE \& Wi-Fi (16 bộ)} & \textbf{Nhóm System, Takeoff, UTC \& UART (18 bộ)} \\ \hline
+\texttt{run\_auth\_tests.py} & \texttt{run\_system\_altitude\_tests.py} \\
+\texttt{run\_basic\_id\_tests.py} & \texttt{run\_system\_area\_radius\_tests.py} \\
+\texttt{run\_ble\_auth\_selfid\_tests.py} & \texttt{run\_system\_ble\_provider\_tests.py} \\
+\texttt{run\_ble\_coherent\_timing\_tests.py} & \texttt{run\_system\_ble\_scheduler\_tests.py} \\
+\texttt{run\_ble\_deadline\_admission\_tests.py} & \texttt{run\_system\_callback\_time\_tests.py} \\
+\texttt{run\_ble\_dwell\_time\_tests.py} & \texttt{run\_system\_encoder\_safety\_tests.py} \\
+\texttt{run\_ble\_publication\_timing\_tests.py} & \texttt{run\_system\_lab\_tx\_tests.py} \\
+\texttt{run\_ble\_tests.py} & \texttt{run\_system\_pairing\_tests.py} \\
+\texttt{run\_ble\_timing\_exclusion\_tests.py} & \texttt{run\_system\_preparation\_tests.py} \\
+\texttt{run\_location\_l4\_diagnostics\_tests.py} & \texttt{run\_system\_time\_evidence\_diagnostics\_tests.py} \\
+\texttt{run\_location\_l4b\_tests.py} & \texttt{run\_system\_timestamp\_gate\_tests.py} \\
+\texttt{run\_location\_tests.py} & \texttt{run\_system\_timestamp\_tests.py} \\
+\texttt{run\_location\_timestamp\_age\_tests.py} & \texttt{run\_takeoff\_mavlink\_tests.py} \\
+\texttt{run\_message\_pack\_tests.py} & \texttt{run\_takeoff\_snapshot\_tests.py} \\
+\texttt{run\_operator\_id\_tests.py} & \texttt{run\_transport\_diagnostics\_tests.py} \\
+\texttt{run\_self\_id\_tests.py} & \texttt{run\_uart\_rx\_buffer\_tests.py} \\
+ & \texttt{run\_utc\_evidence\_tests.py} \\
+ & \texttt{run\_wifi\_antenna\_tests.py} \\ \hline
+\end{tabularx}
+\end{table}

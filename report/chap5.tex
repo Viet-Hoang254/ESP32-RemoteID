@@ -1,0 +1,359 @@
+\section{Kết quả biên dịch và đánh giá tài nguyên trên ESP32}
+Sau khi hoàn thiện toàn bộ 6 bản tin ASTM F3411-22a, lớp xác thực ECDSA P-256, tầng phát sóng kép BLE/Wi-Fi và bản vá cộng sinh \texttt{WIFI\_PS\_MIN\_MODEM}, firmware được biên dịch bằng PlatformIO cho cả hai môi trường \texttt{env:m5stick-c} (triển khai UAV, chỉ đọc UART2) và \texttt{env:m5stick-c-hil} (kiểm thử HIL song công USB--UART0), đồng thời nạp trực tiếp lên M5StickC Plus qua cổng \texttt{COM3} (tốc độ nạp 1.500.000~bps). Kết quả ghi nhận thực tế được tổng hợp tại Bảng~\ref{tab:build_res} và trực quan hóa tại Hình~\ref{fig:mem_usage}.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.22}
+\caption{Kết quả biên dịch và sử dụng tài nguyên thực tế trên M5StickC Plus}
+\label{tab:build_res}
+\begin{tabularx}{\textwidth}{|l|X|}
+\hline
+\rowcolor{softblue}
+\textbf{Thông số} & \textbf{Kết quả ghi nhận thực tế} \\ \hline
+Trạng thái biên dịch \& nạp & \texttt{SUCCESS} (0 lỗi biên dịch, nạp xác thực SHA-256 thành công) \\ \hline
+Chip nhận diện bởi \texttt{esptool.py} & \texttt{ESP32-PICO-D4 (revision v1.0)}, Wi-Fi + BT, 240~MHz \\ \hline
+RAM tĩnh (\texttt{.data + .bss}) & 72.276 / 327.680~byte (\textbf{22,1\%}) -- giống nhau ở cả 2 môi trường \\ \hline
+Flash (\texttt{env:m5stick-c}, UAV) & 1.510.301 / 3.145.728~byte (\textbf{48,0\%}, phân vùng \texttt{huge\_app.csv}) \\ \hline
+Flash (\texttt{env:m5stick-c-hil}, HIL) & 1.510.305 / 3.145.728~byte (\textbf{48,0\%}, phân vùng \texttt{huge\_app.csv}) \\ \hline
+Địa chỉ MAC Wi-Fi / BLE & \texttt{D4:D4:DA:98:26:A8} / \texttt{D4:D4:DA:98:26:AA} \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize]
+  % RAM bar
+  \node[anchor=east, font=\footnotesize\bfseries] at (0,1.4) {RAM tĩnh (320 KB)};
+  \draw[fill=gray!15, draw=gray!60, rounded corners=2pt] (0.2,1.08) rectangle (10.2,1.72);
+  \draw[fill=hcmutaccent!80, draw=hcmutblue, rounded corners=2pt] (0.2,1.08) rectangle (2.41,1.72);
+  \node[anchor=west, font=\scriptsize\bfseries, text=hcmutblue] at (2.55,1.4) {22,1\% (72.276 B đã dùng -- còn trống 255.404 B cho heap/stack RF)};
+
+  % Flash bar
+  \node[anchor=east, font=\footnotesize\bfseries] at (0,0.3) {Flash App (3,0 MB)};
+  \draw[fill=gray!15, draw=gray!60, rounded corners=2pt] (0.2,-0.02) rectangle (10.2,0.62);
+  \draw[fill=green!55!black!75, draw=green!45!black, rounded corners=2pt] (0.2,-0.02) rectangle (5.0,0.62);
+  \node[anchor=west, font=\scriptsize\bfseries, text=green!40!black] at (5.15,0.3) {48,0\% (1.510.301 B -- dư 1,63 MB mở rộng)};
+\end{tikzpicture}%
+}
+\caption{Tỷ lệ sử dụng bộ nhớ RAM tĩnh và Flash chương trình trên M5StickC Plus (\texttt{huge\_app.csv})}
+\label{fig:mem_usage}
+\end{figure}
+
+Nhờ chủ động tắt màn hình LCD và không dùng cấp phát động trong vòng lặp phát sóng, lượng RAM tĩnh chỉ chiếm 22,1\%, để lại hơn 255~KB RAM trống phục vụ ngăn xếp Bluedroid, bộ đệm khung Wi-Fi 802.11 và ngăn xếp mật mã \texttt{mbedtls}.
+
+\section{Kết quả kiểm thử tự động đối chiếu trên host}
+Thư mục \texttt{tests/} lưu trữ đầy đủ 34 kịch bản kiểm thử tự động (\texttt{run\_*.py}, liệt kê chi tiết tại Phụ lục~\ref{appendix:guide}) nhằm đối chiếu trực tiếp phần lõi C++ độc lập phần cứng với thư viện tham chiếu \textit{OpenDroneID Core C}~\cite{OpenDroneID_CoreC}. Bảng~\ref{tab:host_tests} tổng hợp các chỉ tiêu kiểm chứng chính được ghi nhận trong hồ sơ kiểm thử của kho mã nguồn (\texttt{docs/*.md} và kết quả bộ test tự động).
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\caption{Tổng hợp các bộ kiểm thử tự động tiêu biểu đối chiếu \textit{OpenDroneID Core C}}
+\label{tab:host_tests}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}p{6.1cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\textbf{Bộ kiểm thử} & \textbf{Phạm vi \& Kết quả kiểm chứng} \\ \hline
+\texttt{run\_basic\_id\_tests.py} & 12.884 assertions, 536 so sánh 25-byte Core~C, 0 lỗi \\ \hline
+\texttt{run\_location\_tests.py} & 8 assertions, 2 gói Location/Vector hoàn chỉnh đối chiếu Core~C, 0 lỗi \\ \hline
+\texttt{run\_operator\_id\_tests.py} & 31.512 assertions, 1.921 so sánh 25-byte Core~C, 0 lỗi \\ \hline
+\texttt{run\_self\_id\_tests.py} & 38.202 assertions, 2.213 so sánh 25-byte Core~C, 0 lỗi \\ \hline
+\texttt{run\_auth\_tests.py} & 1.141 assertions, 179 so sánh Core~C, kiểm vector SHA-256/HMAC \& đóng băng trang, 0 lỗi \\ \hline
+\texttt{run\_message\_pack\_tests.py} & 25 assertions, đối chiếu \texttt{encode/decodeMessagePack} Core~C, 0 lỗi \\ \hline
+\texttt{run\_ble\_tests.py} & 93.032 assertions, lập lịch BLE, counter, age guard \& phục hồi, 0 lỗi \\ \hline
+\texttt{run\_ble\_auth\_selfid\_tests.py} & 139 assertions, 40 khung (5 auth), kiểm \texttt{BUR0060} same-counter, 0 lỗi \\ \hline
+\texttt{run\_system\_ble\_scheduler\_tests.py} & 51.476 (L4 OFF) \& 51.533 (L4 ON) assertions, 14.772 khung MAVLink, 4 negative compile probes, 0 lỗi \\ \hline
+\texttt{run\_wifi\_antenna\_tests.py} & 183 assertions, 18 khung 802.11 (7 Beacon, 3 NAN Sync, 7 NAN Action) giải mã qua Core~C, 0 lỗi \\ \hline
+24 bộ test System / Age / Takeoff / UTC / UART khác & \textbf{24/24 đạt} (gồm \texttt{run\_uart\_rx\_buffer\_tests.py}, \texttt{run\_takeoff\_snapshot\_tests.py}, \texttt{run\_utc\_evidence\_tests.py}, v.v.) \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Kết quả kiểm thử thực tế trên phần cứng M5StickC Plus}
+\subsection{Phát hiện và khắc phục lỗi cộng sinh BLE + Wi-Fi}
+Trong lần khởi chạy phần cứng đầu tiên trên M5StickC Plus, sau khi khởi tạo BLE thành công, thiết bị rơi vào vòng lặp khởi động lại tại mốc \texttt{t = 5269~ms} do xung đột chế độ nguồn Wi-Fi (Đoạn mã~\ref{lst:wifi_abort}). Sau khi chuyển cấu hình sang \texttt{WIFI\_PS\_MIN\_MODEM} kèm \texttt{ESP\_COEX\_PREFER\_BALANCE} trong \texttt{Esp32RidWifiTransport.cpp}, hiện tượng \texttt{abort()} được triệt tiêu hoàn toàn.
+
+\begin{lstlisting}[language={},caption={Log lỗi khởi động lại ghi nhận trước khi bật \texttt{WIFI\_PS\_MIN\_MODEM}},label={lst:wifi_abort}]
+E (5269) wifi:Error! Should enable WiFi modem sleep when both WiFi and Bluetooth are enabled!!!!!!
+abort() was called at PC 0x401c71d4 on core 0
+Rebooting...
+\end{lstlisting}
+
+\subsection{Đánh giá độ ổn định phát sóng kép và chu kỳ phát theo chuẩn ASTM}
+Theo dõi liên tục trên M5StickC Plus qua cổng \texttt{COM3} tới mốc \texttt{t = 1.180.812~ms} (\textbf{gần 20~phút} chạy liên tục không khởi động lại), cả hai ngăn xếp vô tuyến đều vận hành ổn định với \textbf{0 lỗi truyền khung} (Bảng~\ref{tab:hw_rf}). Biểu đồ Hình~\ref{fig:tx_growth} minh họa tốc độ phát khung tuyến tính đều đặn qua cả 5 mốc đo thực tế ($165{,}5$~s; $446{,}3$~s; $928{,}0$~s; $1000{,}6$~s; $1180{,}8$~s).
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\caption{Thông số vận hành vô tuyến thực tế ghi nhận trên M5StickC Plus tại các mốc thời gian}
+\label{tab:hw_rf}
+\begin{tabularx}{\textwidth}{|X|c|c|c|}
+\hline
+\rowcolor{softblue}
+\textbf{Chỉ số đo thực tế} & \textbf{$t = 165{,}5$~s} & \textbf{$t = 446{,}3$~s} & \textbf{$t = 1180{,}8$~s} \\ \hline
+Công suất phát BLE thực tế & +9~dBm & +9~dBm & +9~dBm \\ \hline
+Khung BLE thành công / lỗi & 568 / 0 & 1.546 / 0 & 4.091 / 0 \\ \hline
+Công suất phát Wi-Fi thực tế (kênh~6) & 17,50~dBm & 17,75~dBm & 17,75~dBm \\ \hline
+Khung Wi-Fi Beacon đã phát & 767 & 2.084 & 5.509 \\ \hline
+Khung Wi-Fi NAN Sync / Action & 320 / 767 & 870 / 2.084 & 2.308 / 5.509 \\ \hline
+Lỗi truyền Wi-Fi (\texttt{err}) & 0 & 0 & 0 \\ \hline
+Số bản tin trong Message Pack & 8 & 8 & 8 \\ \hline
+Thế hệ chữ ký ECDSA P-256 (\texttt{gen}) & 18 & 49 & 128 \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=0.95cm, y=0.92cm]
+  % 1 unit X = 100 s, 1 unit Y = 1000 frames
+  \draw[->, thick] (0,0) -- (12.8,0) node[right, font=\footnotesize] {$t$ (s)};
+  \draw[->, thick] (0,0) -- (0,6.2) node[above, font=\footnotesize] {Số khung};
+  \foreach \y/\lbl in {1/1.000,2/2.000,3/3.000,4/4.000,5/5.000,6/6.000} {
+    \draw[gray!25, dashed] (0,\y) -- (12.4,\y);
+    \node[left, font=\scriptsize] at (0,\y) {\lbl};
+  }
+  \foreach \x/\lbl in {2/200,4/400,6/600,8/800,10/1000,12/1200} {
+    \draw (\x,0) -- (\x,-0.1);
+    \node[below, font=\scriptsize] at (\x,-0.1) {\lbl};
+  }
+  % Wi-Fi Beacon (= NAN Action)
+  \draw[hcmutblue, very thick] (1.655,0.767) -- (4.463,2.084) -- (9.280,4.345) -- (10.006,4.674) -- (11.808,5.509);
+  \foreach \p in {(1.655,0.767),(4.463,2.084),(9.280,4.345),(10.006,4.674),(11.808,5.509)} {
+    \fill[hcmutblue] \p circle (2.2pt);
+  }
+  % BLE Legacy
+  \draw[red!75!black, very thick] (1.655,0.568) -- (4.463,1.546) -- (9.280,3.221) -- (10.006,3.472) -- (11.808,4.091);
+  \foreach \p in {(1.655,0.568),(4.463,1.546),(9.280,3.221),(10.006,3.472),(11.808,4.091)} {
+    \fill[red!75!black] \p circle (2.2pt);
+  }
+  % Wi-Fi NAN Sync
+  \draw[green!50!black, very thick] (1.655,0.320) -- (4.463,0.870) -- (9.280,1.814) -- (10.006,1.958) -- (11.808,2.308);
+  \foreach \p in {(1.655,0.320),(4.463,0.870),(9.280,1.814),(10.006,1.958),(11.808,2.308)} {
+    \fill[green!50!black] \p circle (2.2pt);
+  }
+  % Legend
+  \draw[fill=white, draw=gray] (0.5,4.35) rectangle (5.75,5.85);
+  \draw[hcmutblue, very thick] (0.8,5.50) -- (1.6,5.50);
+  \node[right, font=\scriptsize] at (1.7,5.50) {Wi-Fi Beacon / NAN Act.};
+  \draw[red!75!black, very thick] (0.8,5.10) -- (1.6,5.10);
+  \node[right, font=\scriptsize] at (1.7,5.10) {BLE Legacy (ok, failed = 0)};
+  \draw[green!50!black, very thick] (0.8,4.70) -- (1.6,4.70);
+  \node[right, font=\scriptsize] at (1.7,4.70) {Wi-Fi NAN Sync};
+\end{tikzpicture}
+\caption{Tăng trưởng tuyến tính số khung BLE và Wi-Fi phát ra trên M5StickC Plus theo thời gian (0 lỗi)}
+\label{fig:tx_growth}
+\end{figure}
+
+Để đánh giá mức độ đáp ứng yêu cầu tần suất phát của ASTM F3411-22a, Hình~\ref{fig:ble_intervals} đối chiếu trực tiếp chu kỳ phát điển hình (\texttt{lastGap\_ms}) và chu kỳ cực đại (\texttt{maxGap\_ms}) ghi nhận thực tế trên M5StickC Plus tại mốc $t = 928{,}0$~s (3.221 khung BLE) với ngưỡng giới hạn \texttt{BUR0010} (1000~ms cho Location) và \texttt{BUR0020} (3000~ms cho nhóm bản tin tĩnh). Kết quả cho thấy 4 bản tin tĩnh (\textit{Basic ID}, \textit{Operator ID}, \textit{Self-ID}, \textit{Auth}) đạt tuyệt đối \textbf{0 lần vượt ngưỡng} (\texttt{maxGap} $\approx 2766$~ms $< 3000$~ms), trong khi \textit{Location} duy trì nhịp danh định $\approx 535$~ms và chỉ ghi nhận 17/1.611 mẫu ($\approx 1{,}06\%$) chạm đỉnh 1.152~ms khi trùng nhịp ký ECDSA đồng bộ.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.94\textwidth}{!}{%
+\begin{tikzpicture}[x=1.0cm, y=1.35cm, font=\scriptsize]
+  % Axes (1 unit Y = 1000 ms)
+  \draw[->, thick] (0,0) -- (11.6,0);
+  \draw[->, thick] (0,0) -- (0,3.55) node[above, font=\footnotesize] {Chu kỳ phát BLE (ms)};
+  \foreach \y/\lbl in {0.5/500, 1.0/1000, 1.5/1500, 2.0/2000, 2.5/2500, 3.0/3000} {
+    \draw[gray!25, dashed] (0,\y) -- (11.3,\y);
+    \node[left] at (0,\y) {\lbl};
+  }
+
+  % ASTM limits
+  \draw[red!75!black, very thick, dashed] (0.2,1.0) -- (2.35,1.0);
+  \node[anchor=west, text=red!75!black, font=\tiny\bfseries] at (0.2,1.62) {BUR0010 (1000 ms)};
+  \draw[->, >=Stealth, red!75!black, thin] (0.65,1.5) -- (0.65,1.03);
+  \draw[hcmutblue, very thick, dashed] (2.45,3.0) -- (11.2,3.0);
+  \node[above, text=hcmutblue, font=\tiny\bfseries] at (6.8,3.02) {Ngưỡng chuẩn BUR0020 cho bản tin tĩnh (3000 ms)};
+
+  % Bars: (x, typical, max, label)
+  \foreach \x/\typ/\mx/\lbl in {
+    1.1/0.535/1.152/LOCATION,
+    3.4/2.144/2.764/BASIC\_ID,
+    5.6/2.143/2.766/OPERATOR\_ID,
+    7.8/2.146/2.763/SELF\_ID,
+    10.0/2.145/2.764/AUTH
+  } {
+    \draw[fill=softblue, draw=hcmutblue, thick] (\x-0.58,0) rectangle (\x-0.04,\typ);
+    \node[above, font=\tiny, text=hcmutblue] at (\x-0.31,\typ) {\pgfmathparse{int(round(\typ*1000))}\pgfmathresult};
+    \draw[fill=softamber, draw=orange!75!black, thick] (\x+0.04,0) rectangle (\x+0.58,\mx);
+    \node[above, font=\tiny, text=orange!70!black] at (\x+0.31,\mx) {\pgfmathparse{int(round(\mx*1000))}\pgfmathresult};
+    \node[below, font=\scriptsize\bfseries] at (\x,-0.06) {\lbl};
+  }
+
+  % Legend
+  \draw[fill=white, draw=gray] (0.35,2.45) rectangle (3.35,3.38);
+  \draw[fill=softblue, draw=hcmutblue] (0.55,2.98) rectangle (0.95,3.2);
+  \node[right, font=\tiny] at (1.02,3.09) {Chu kỳ danh định (ms)};
+  \draw[fill=softamber, draw=orange!75!black] (0.55,2.6) rectangle (0.95,2.82);
+  \node[right, font=\tiny] at (1.02,2.71) {Chu kỳ cực đại (ms)};
+\end{tikzpicture}%
+}
+\caption{So sánh chu kỳ phát BLE thực tế tại mốc $t = 928{,}0$~s với ngưỡng chuẩn ASTM (\texttt{BUR0010}/\texttt{BUR0020})}
+\label{fig:ble_intervals}
+\end{figure}
+
+\subsection{Bố trí thí nghiệm và kết quả hai kịch bản kiểm thử HIL}
+Hệ thống được kiểm thử toàn trình trên bàn thí nghiệm theo hai kịch bản minh họa tại Hình~\ref{fig:hil_setup} và đối chiếu tại Bảng~\ref{tab:hil_cmp}:
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % HIL 1 box
+  \node[hwbox, text width=3.0cm, minimum height=1.15cm] (h1_pc) at (0,2.4) {\textbf{Laptop HIL}\\Terminal 1 (\texttt{COM4})\\Terminal 2 (\texttt{COM3})};
+  \node[data, text width=2.3cm, minimum height=0.85cm] (h1_cp) at (3.7,2.75) {\textbf{CP2102}\\USB--TTL};
+  \node[process, text width=3.55cm, minimum height=1.2cm] (h1_m5) at (7.85,2.4) {\textbf{M5StickC Plus}\\\texttt{env:m5stick-c}\\G33 (RX) + USB0 Log};
+
+  \begin{scope}[on background layer]
+    \node[groupbox, fill=softamber!18, fit=(h1_pc)(h1_cp)(h1_m5), inner sep=8pt, label={[font=\scriptsize\bfseries, text=brown!70!black]above:Kịch bản HIL 1: Xác minh mạch vật lý UART2 (\texttt{GPIO33}) qua CP2102}] (b1) {};
+  \end{scope}
+
+  % HIL 2 box
+  \node[hwbox, fill=softblue, draw=hcmutblue, text width=3.0cm, minimum height=1.15cm] (h2_pc) at (0,-1.35) {\textbf{Laptop HIL}\\1 Terminal song công\\\texttt{COM3 --show-rx}};
+  \node[process, text width=3.55cm, minimum height=1.2cm] (h2_m5) at (7.85,-1.35) {\textbf{M5StickC Plus}\\\texttt{env:m5stick-c-hil}\\USB--UART0 song công};
+
+  \begin{scope}[on background layer]
+    \node[groupbox, fill=softblue!18, fit=(h2_pc)(h2_m5), inner sep=8pt, label={[font=\scriptsize\bfseries, text=hcmutblue]above:Kịch bản HIL 2: Kiểm thử liên tục dài hạn qua 1 cáp USB-C duy nhất}] (b2) {};
+  \end{scope}
+
+  % Receiver
+  \node[appbox, text width=3.3cm, minimum height=4.4cm] (rx) at (13.1,0.5) {\textbf{Smartphone Android}\\Ứng dụng\\\textbf{\textit{Drone Scanner}}\\[6pt]\scriptsize Thu sóng BLE Legacy\\\& Wi-Fi Beacon/NAN\\Giải mã vị trí, độ cao,\\Basic ID \& Operator ID};
+
+  % Arrows HIL 1
+  \draw[arrow] (h1_pc.east |- h1_cp.west) -- node[above, font=\tiny]{COM4} (h1_cp.west);
+  \draw[arrow] (h1_cp.east) -- node[above, font=\tiny]{2 dây} (h1_m5.west |- h1_cp.east);
+  \draw[darrow] (h1_m5.south west) -- node[below, font=\tiny]{USB-C Log (COM3)} (h1_pc.south east);
+
+  % Arrows HIL 2
+  \draw[biarrow, draw=hcmutblue, line width=1.1pt] (h2_pc.east) -- node[above, font=\tiny]{1 cáp USB-C (MAVLink RX + Log TX)} (h2_m5.west);
+
+  % RF Arrows
+  \draw[arrow, draw=green!50!black, line width=1.1pt] (h1_m5.east) -- node[above, font=\tiny, text=green!45!black]{RF 2,4 GHz} (rx.west |- h1_m5.east);
+  \draw[arrow, draw=green!50!black, line width=1.1pt] (h2_m5.east) -- node[above, font=\tiny, text=green!45!black]{RF 2,4 GHz} (rx.west |- h2_m5.east);
+\end{tikzpicture}%
+}
+\caption{Sơ đồ bố trí thí nghiệm thực tế cho hai kịch bản HIL 1 (UART2/CP2102) và HIL 2 (USB-C song công)}
+\label{fig:hil_setup}
+\end{figure}
+
+\begin{itemize}[leftmargin=1.5em,itemsep=3pt]
+    \item \textbf{Kịch bản HIL 1 (UART2 qua CP2102):} Sau 8~giây bơm 126 gói MAVLink v2 từ \texttt{COM4} vào \texttt{GPIO33}, ngay khi \texttt{HEARTBEAT} chuyển sang \texttt{ARMED}, ESP32 chốt chính xác \texttt{LOCKED TAKEOFF SNAPSHOT} (\texttt{lat=10.7721095}, \texttt{lon=106.6578910}, \texttt{hae\_m=6.50}). Khi ngừng bơm dữ liệu 16,2~giây, \texttt{RidLocationAgeMonitor} tự động chuyển sang \texttt{guard=BLOCKED}, xác nhận đúng cơ chế an toàn. Tuy nhiên, việc cắm đầu jumper Dupont 2,54~mm trực tiếp vào jack Grove 2,0~mm dễ lỏng khi xê dịch dây (ghi nhận gián đoạn đồng thời cả 3 luồng GPS ở mốc \texttt{rx\_ms = 692.857~ms}).
+    \item \textbf{Kịch bản HIL 2 (USB--UART0 song công qua \texttt{COM3}):} Chạy liên tục gần 20~phút (8.581 gói MAVLink v2, 4.091 khung BLE, 5.509 Wi-Fi Beacon, 0 lỗi -- Hình~\ref{fig:demo_clean} và Hình~\ref{fig:terminal_usb}). Độ trễ nhận nhỏ nhất đạt \textbf{6~ms} (\texttt{timestampEstimate\_ms = 11~ms}), trạng thái đồng hồ nhất quán (\texttt{evidence = CONSISTENT}), và timestamp chữ ký ECDSA đồng bộ đúng thời gian UTC thực (Đoạn mã~\ref{lst:usb_hil}).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\textwidth]{Images/demo_clean.jpg}
+\caption{Mô hình thử nghiệm HIL 2 dùng 1 cáp USB-C (\texttt{COM3}) sau 19,7~phút chạy liên tục (8.581 gói MAVLink v2, 4.091 khung BLE, 5.509 Wi-Fi Beacon, 0 lỗi)}
+\label{fig:demo_clean}
+\end{figure}
+
+\begin{lstlisting}[language={},caption={Log toàn luồng HIL 2 trên cổng \texttt{COM3} tại phiên 10~giây đầu (187 gói MAVLink v2)},label={lst:usb_hil}]
+ESP32> [RID AUTH] ready=YES algo=ECDSA-P256 type=1 len=64 pages=4 page=3 gen=2 ts=251263643
+ESP32> [RID ANTENNA] ble_tx=9dBm wifi_ch=6 wifi_tx=17.50dBm pack_msgs=8 beacon_tx=84 nan_sync=36 nan_act=84 err=0
+ESP32> [RID AGE] rx_ms=6 timestampEstimate_ms=11 guard=PASS/UNVERIFIED clock=no detected ambiguity
+ESP32> [RID TAKEOFF] state=LOCKED status=AIRBORNE armed=ARMED pos_rx_age_ms=6 hae_rx_age_ms=8
+ESP32> [CURRENT DRONE] lat=10.7723554 lon=106.6580522 hae_m=41.50 positionValid=YES altitudeValid=YES
+ESP32> [LOCKED TAKEOFF SNAPSHOT] lat=10.7721095 lon=106.6578910 hae_m=6.50 positionValid=YES altitudeValid=YES locked=YES
+\end{lstlisting}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{Images/terminal_usb.png}
+\caption{Ảnh chụp màn hình terminal song công (\texttt{COM3}) tại mốc $t = 1000{,}6$~s: đồng thời bơm MAVLink v2 (5.227 gói) và nhận log \texttt{ESP32>} (\texttt{rx\_ms = 58~ms}, \texttt{beacon\_tx = 4674}, \texttt{ok = 3472}, \texttt{err = 0})}
+\label{fig:terminal_usb}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.2}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{So sánh hai kịch bản kiểm thử HIL đã triển khai trên M5StickC Plus}
+\label{tab:hil_cmp}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{2.85cm}|>{\raggedright\arraybackslash}m{5.0cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Tiêu chí} & \centering\textbf{HIL 1: UART2 qua CP2102} & \centering\arraybackslash\textbf{HIL 2: USB--UART0 tích hợp} \\ \hline
+Môi trường build & \texttt{env:m5stick-c} (\texttt{RID\_USB\_MAVLINK=0}) & \texttt{env:m5stick-c-hil} (\texttt{RID\_USB\_MAVLINK=1}) \\ \hline
+Số cáp / cổng COM & 2 cáp (\texttt{COM3} + \texttt{COM4}) + 2 dây jumper & 1 cáp USB-C duy nhất (\texttt{COM3}) \\ \hline
+Chân nhận ESP32 & \texttt{UART2} (\texttt{GPIO33}, 115200~bps) & \texttt{UART0} (tích hợp, 115200~bps) \\ \hline
+Ưu điểm & Kiểm chứng đúng đường mạch nối Pixhawk & Không lỏng dây, song công 1 terminal, ổn định $>19$~phút \\ \hline
+Hạn chế & Jumper 2,54~mm dễ lỏng trong jack Grove 2,0~mm & Chỉ dùng cho test/demo trên bàn, tắt khi gắn UAV thật \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Kết quả thu sóng thực tế trên ứng dụng \textit{Drone Scanner} và đối chiếu gói 25~byte}
+Trong quá trình M5StickC Plus phát sóng ở kịch bản HIL 2, ứng dụng \textit{Drone Scanner}~\cite{DroneScanner_App} trên điện thoại Android thu nhận và giải mã đầy đủ các thông số bay trực tiếp qua sóng BLE Legacy (Hình~\ref{fig:app_drone}): định vị đúng khu vực Trường ĐH Bách Khoa TP.HCM (\texttt{10.7723482, 106.6580388}), trạng thái \texttt{Airborne}, vận tốc ngang \texttt{5,0~m/s}, độ cao \texttt{41,5~m HAE / 34,5~m AGL}, mã \textit{Basic ID} \texttt{TEST4DEV1}, mã \textit{Operator ID} \texttt{VN.OP2026840001} và cường độ tín hiệu \texttt{-60~dBm}.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.47\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{Images/app_map.jpg}
+    \caption{Hiển thị vị trí UAV trên bản đồ và thông số bay (\texttt{Airborne}, 5,0~m/s, 41,5~m HAE, 34,5~m AGL)}
+    \label{fig:app_map}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.47\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{Images/app_detail.jpg}
+    \caption{Chi tiết định danh giải mã được (\texttt{TEST4DEV1}, \texttt{VN.OP2026840001}, tọa độ và RSSI)}
+    \label{fig:app_detail}
+\end{subfigure}
+\caption{Kết quả thu sóng và giải mã Broadcast Remote ID thực tế trên ứng dụng \textit{Drone Scanner} (Android)}
+\label{fig:app_drone}
+\end{figure}
+
+Để minh họa cấu trúc nhị phân chính xác được các bộ mã hóa xuất ra cho cấu hình mặc định trên (trước khi gắn tiền tố 6~byte \texttt{1E 16 FA FF 0D <counter>} trên BLE Legacy hoặc đóng vào Message Pack \texttt{0xF2} trên Wi-Fi), Bảng~\ref{tab:hex_samples} liệt kê chuỗi 25~byte chuẩn hóa tương ứng. Bên cạnh đó, hai mốc timestamp ECDSA thực tế thu được trên \texttt{COM3} là \texttt{251263643} và \texttt{251267966}, khi cộng mốc epoch \texttt{1546300800}, quy đổi chính xác thành \textbf{2026-12-18 03:27:23 UTC} và \textbf{2026-12-18 04:39:26 UTC}, khớp tuyệt đối với đồng hồ thời điểm thí nghiệm.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Chuỗi 25~byte hex chuẩn hóa do các bộ mã hóa xuất ra cho bộ cấu hình mặc định}
+\label{tab:hex_samples}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{2.55cm}|>{\raggedright\arraybackslash}m{2.95cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Bản tin} & \centering\textbf{Giá trị cấu hình} & \centering\arraybackslash\textbf{Chuỗi 25~byte Hex chuẩn ASTM F3411-22a v2} \\ \hline
+Basic ID (\texttt{0x02}) & \texttt{TEST4DEV1} (Serial, UA=2) & \texttt{02 12 54 45 53 54 34 44 45 56 31 00 00 00 00 00 00 00 00 00 00 00 00 00 00} \\ \hline
+Self-ID (\texttt{0x32}) & \texttt{ESP32 RemoteID UAV} & \texttt{32 00 45 53 50 33 32 20 52 65 6D 6F 74 65 49 44 20 55 41 56 00 00 00 00 00} \\ \hline
+Operator ID (\texttt{0x52}) & \texttt{VN.OP2026840001} & \texttt{52 00 56 4E 2E 4F 50 32 30 32 36 38 34 30 30 30 31 00 00 00 00 00 00 00 00} \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Tổng hợp sự cố thực tế và thảo luận kỹ thuật}
+Bảng~\ref{tab:issues} tổng hợp bốn sự cố kỹ thuật thực tế phát sinh trong quá trình triển khai phần cứng cùng nguyên nhân gốc rễ và biện pháp khắc phục đã xác minh.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.2}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Tổng hợp các sự cố thực tế phát sinh và giải pháp khắc phục}
+\label{tab:issues}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{3.35cm}|>{\raggedright\arraybackslash}m{4.55cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Sự cố ghi nhận} & \centering\textbf{Nguyên nhân gốc rễ} & \centering\arraybackslash\textbf{Giải pháp đã áp dụng} \\ \hline
+Tràn phân vùng Flash khi bật BLE + Wi-Fi + ECDSA & Phân vùng mặc định 1,3~MB nhỏ hơn kích thước firmware (1,51~MB) & Chuyển \texttt{board\_build.partitions} sang \texttt{huge\_app.csv} (3,0~MB App) \\ \hline
+ESP32 lặp \texttt{abort()} trên core~0 sau 5,2~s & ESP-IDF v4.4 cấm \texttt{WIFI\_PS\_NONE} khi BLE và Wi-Fi cùng bật & Đổi sang \texttt{WIFI\_PS\_MIN\_MODEM} kèm \texttt{ESP\_COEX\_PREFER\_BALANCE} \\ \hline
+Mất toàn bộ dữ liệu GPS khi xê dịch dây & Lỏng tiếp xúc giữa đầu jumper 2,54~mm và jack Grove 2,0~mm & Tách \texttt{env:m5stick-c-hil} (USB--UART0); khuyến nghị cáp Grove chuẩn khi gắn UAV \\ \hline
+Nguy cơ \texttt{clockAmbiguous} khi giả lập & \texttt{SYSTEM\_TIME} phát lệch nhịp \texttt{GPI} và reset \texttt{boot\_ms} về 0 & Phát \texttt{SYSTEM\_TIME} 5~Hz ngay trước \texttt{GPI} và dùng \texttt{time.monotonic()} \\ \hline
+\end{tabularx}
+\end{table}
+
+Từ toàn bộ kết quả đo kiểm trên, rút ra bốn nhận xét kỹ thuật quan trọng:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Giới hạn công suất Wi-Fi thực tế khi cộng sinh:} Dù firmware yêu cầu 19,5~dBm (78~quarter-dBm), driver RF của ESP32-PICO-D4 tự giới hạn công suất phát thực tế ở mức 17,50--17,75~dBm để bảo đảm độ ổn định khi chia sẻ ăng-ten với BLE (+9~dBm).
+    \item \textbf{Hiện tượng vượt ngưỡng nhẹ chu kỳ BLE \texttt{LOCATION} ($\approx 1{,}06\%$):} Nguyên nhân đến từ tác vụ ký ECDSA P-256 chạy đồng bộ trong \texttt{loopTask} trùng thời điểm in khối log chẩn đoán dài mỗi 5~giây. Tách tác vụ ký số sang task FreeRTOS riêng trên nhân còn lại và tắt log verbose ở bản phát hành sẽ đưa \texttt{overDeadline} về 0.
+    \item \textbf{Chính sách an toàn \textit{System Message}:} Trên thực nghiệm, \texttt{RID SYSTEM TX} chủ động giữ \texttt{mode = OFF} và \texttt{BUR0030 = OPEN} vì chưa có mô-đun GNSS độc lập xác thực UTC.
+    \item \textbf{Phạm vi kiểm chứng thực địa:} Kết quả xác nhận phát khung ở mức driver không lỗi (\texttt{err = 0}, \texttt{failed = 0}) và thu nhận đầy đủ trên ứng dụng \textit{Drone Scanner} ở cự ly gần trong phòng; phép đo tầm xa thực tế ngoài trời với Pixhawk thật là bước mở rộng tiếp theo.
+\end{itemize}

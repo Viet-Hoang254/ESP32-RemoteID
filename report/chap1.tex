@@ -1,0 +1,175 @@
+\section{Bối cảnh và động lực nghiên cứu}
+Sự phát triển mạnh mẽ của công nghệ máy bay không người lái (UAV -- \textit{Unmanned Aerial Vehicle}) và hệ thống bay không người lái (UAS -- \textit{Unmanned Aircraft System}) đã mở rộng ứng dụng sang hàng loạt lĩnh vực như nông nghiệp chính xác, trắc địa bản đồ, kiểm tra hạ tầng năng lượng, cứu hộ cứu nạn và vận chuyển hậu cần tầm gần. Song song với lợi ích kinh tế -- kỹ thuật, mật độ UAV gia tăng nhanh chóng trong không gian vùng trời tầng rất thấp (VLL -- \textit{Very Low Level}, dưới 120~m so với mặt đất) đặt ra những thách thức trực tiếp về an toàn hàng không, an ninh khu vực trọng yếu và trách nhiệm pháp lý khi xảy ra sự cố.
+
+Các hệ thống giám sát hàng không truyền thống (như radar sơ cấp hoặc bộ đáp ADS-B) không phù hợp để quản lý số lượng lớn UAV cỡ nhỏ do kích thước, khối lượng, công suất tiêu thụ và chi phí quá cao. Trước yêu cầu đó, các cơ quan quản lý hàng không quốc tế như FAA (Hoa Kỳ)~\cite{FAA_86FR4390}, EASA (Châu Âu)~\cite{EASA_2019_945,EASA_2019_947} và tổ chức tiêu chuẩn hóa ASTM International~\cite{ASTM_F3411_22a} đã chuẩn hóa cơ chế \textbf{Nhận dạng từ xa (Remote Identification -- Remote ID)}. Hình~\ref{fig:vll_context} minh họa bối cảnh vận hành của Broadcast Remote ID: mỗi UAV gắn mô-đun phát sẽ liên tục phát sóng định danh và trạng thái bay theo chuẩn chung qua Bluetooth và Wi-Fi để người dân, lực lượng chức năng và hệ thống quản lý không lưu UAV (UTM) thu nhận trực tiếp bằng thiết bị di động phổ thông.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.8cm]
+  % Sky zone
+  \fill[softblue!45, rounded corners=8pt] (-0.3,2.3) rectangle (14.5,6.1);
+  \node[font=\footnotesize\bfseries, text=hcmutblue, anchor=north west] at (0.0,5.95) {Không gian vùng trời tầng rất thấp (VLL $<$ 120 m)};
+
+  % UAV 1 (with RID)
+  \node[hwbox, fill=softgreen, draw=green!50!black, text width=3.9cm, minimum height=1.35cm] (uav1) at (2.8,4.1) {\textbf{UAV hợp lệ (có Remote ID)}\\Flight Controller (Pixhawk)\\+ Mô-đun ESP32 RID};
+  % UAV 2 (with RID)
+  \node[hwbox, fill=softgreen, draw=green!50!black, text width=3.5cm, minimum height=1.25cm] (uav2) at (7.6,4.55) {\textbf{UAV khác trong vùng}\\Phát sóng BLE / Wi-Fi\\theo chuẩn ASTM F3411};
+  % Unknown UAV
+  \node[startstop, text width=3.3cm, minimum height=1.15cm] (uav3) at (12.2,4.15) {\textbf{UAV lạ (không RID)}\\Cảnh báo mục tiêu\\chưa định danh};
+
+  % Ground zone
+  \fill[softamber!40, rounded corners=8pt] (-0.3,-0.6) rectangle (14.5,1.85);
+  \node[font=\footnotesize\bfseries, text=brown!70!black, anchor=north west] at (0.0,1.72) {Mặt đất: Thu nhận trực tiếp không cần hạ tầng Internet (Broadcast Model)};
+
+  % Ground nodes
+  \node[appbox, text width=3.6cm, minimum height=1.15cm] (rx1) at (2.5,0.4) {\textbf{Thiết bị di động cộng đồng}\\Ứng dụng \textit{Drone Scanner}\\(BLE / Wi-Fi Beacon / NAN)};
+  \node[appbox, text width=3.6cm, minimum height=1.15cm] (rx2) at (7.2,0.4) {\textbf{Cơ quan chức năng}\\Xác minh Basic ID, Operator ID,\\chữ ký ECDSA \& điểm cất cánh};
+  \node[process, text width=3.7cm, minimum height=1.15cm] (utm) at (12.0,0.4) {\textbf{Hệ thống UTM / Giám sát}\\Tổng hợp đa mục tiêu,\\cảnh báo xâm nhập vùng cấm};
+
+  % RF arrows
+  \draw[arrow, draw=green!50!black, line width=1.1pt] (uav1.south) -- node[left, font=\scriptsize, text=green!45!black, align=right]{BLE 4.x\\Wi-Fi 2,4 GHz} (rx1.north);
+  \draw[arrow, draw=green!50!black, line width=1.1pt] (uav1.south east) -- (rx2.north west);
+  \draw[arrow, draw=green!50!black, line width=1.1pt] (uav2.south) -- (rx2.north);
+  \draw[arrow, draw=green!50!black, line width=1.1pt] (uav2.south west) -- (rx1.north east);
+  \draw[darrow, draw=hcmutblue] (rx2.east) -- node[above, font=\scriptsize]{Dữ liệu} (utm.west);
+  \draw[darrow, draw=red!65!black] (uav3.south) -- node[right, font=\scriptsize, text=red!65!black]{Không tín hiệu RID} (utm.north);
+\end{tikzpicture}%
+}
+\caption{Bối cảnh quản lý vùng trời VLL và vai trò ``biển số điện tử'' của Broadcast Remote ID}
+\label{fig:vll_context}
+\end{figure}
+
+Động lực cốt lõi thúc đẩy việc thực hiện đề tài tập trung vào bốn điểm chính:
+\begin{itemize}[leftmargin=1.5em,itemsep=3pt]
+    \item \textbf{Chuẩn hóa định danh không phụ thuộc hãng bay:} Biến dữ liệu telemetry riêng của Flight Controller (MAVLink v2) thành bộ bản tin Remote ID chuẩn hóa mà mọi điện thoại thông minh đều có thể giải mã.
+    \item \textbf{Chủ động công nghệ phần cứng chi phí thấp:} Xây dựng mô-đun phát gắn ngoài trên vi điều khiển ESP32 phổ thông thay vì phụ thuộc hoàn toàn vào các thiết bị thương mại đóng kín có giá thành cao.
+    \item \textbf{Bảo đảm tính tin cậy và chống giả mạo:} Kết hợp lớp kiểm định độ tươi mới dữ liệu vị trí, chứng cứ thời gian UTC và cơ chế ký số xác thực đa trang (\textit{Authentication Message}).
+    \item \textbf{Kiến trúc mở phục vụ nghiên cứu và mở rộng:} Thiết kế tách lớp giữa lõi chuẩn hóa độc lập phần cứng và tầng điều khiển RF ESP32 để dễ kiểm chứng chéo với thư viện chuẩn quốc tế và nâng cấp cho các hệ thống UTM sau này.
+\end{itemize}
+
+\section{Khung pháp lý, nghiên cứu liên quan và khoảng trống công nghệ}
+\subsection{Khung pháp lý và tiêu chuẩn hóa quốc tế}
+Trong giai đoạn 2019--2026, các cơ quan hàng không lớn đã luật hóa bắt buộc việc phát tín hiệu Remote ID đối với hầu hết UAV dân dụng:
+\begin{itemize}[leftmargin=1.5em,itemsep=3pt]
+    \item \textbf{Hoa Kỳ (FAA -- 14 CFR Part 89)~\cite{FAA_86FR4390}:} Ban hành quy định cuối cùng (86~FR~4390), cho phép hai hình thức tuân thủ là \textit{Standard Remote ID} (tích hợp từ nhà sản xuất) hoặc gắn ngoài \textit{Remote ID Broadcast Module} độc lập phát sóng trực tiếp thông tin định danh, vị trí, vận tốc và điểm cất cánh.
+    \item \textbf{Liên minh Châu Âu (EASA)~\cite{EASA_2019_945,EASA_2019_947}:} Quy chế (EU)~2019/945 và (EU)~2019/947 kết hợp tiêu chuẩn kỹ thuật ASD-STAN prEN~4709-002~\cite{ASDSTAN_4709_002} yêu cầu phát sóng \textit{Direct Remote Identification}, nhấn mạnh bắt buộc bản tin \textit{Operator ID} (mã đăng ký nhà khai thác) và tọa độ người điều khiển hoặc điểm cất cánh.
+    \item \textbf{Tiêu chuẩn kỹ thuật ASTM F3411-22a~\cite{ASTM_F3411_22a}:} Là đặc tả nền tảng được chấp nhận rộng rãi toàn cầu, quy định thống nhất bộ 6 bản tin lõi 25~byte, \textit{Message Pack}, các ràng buộc độ tươi mới và chu kỳ phát (\texttt{BUR0010}--\texttt{BUR0060}, \texttt{BWFB0040}) cùng bốn phương thức truyền phát vô tuyến không kết nối (BLE 4.x Legacy, BLE 5.x Long Range, Wi-Fi NAN và Wi-Fi Beacon).
+\end{itemize}
+
+\subsection{Khảo sát và so sánh các giải pháp hiện hữu}
+Hiện nay các hệ thống và công cụ liên quan đến Broadcast Remote ID chia thành hai nhóm chính:
+\begin{enumerate}[leftmargin=1.5em,itemsep=3pt]
+    \item \textbf{Mô-đun thương mại đóng kín (BlueMark DroneBeacon, Holybro Remote ID):} Đạt chứng nhận FAA/EASA và có độ ổn định thực địa cao, nhưng giá thành tương đối cao (khoảng 150--250~USD) và đóng kín hoàn toàn firmware nên không cho phép nghiên cứu cơ chế lập lịch RF, tùy biến chính sách kiểm định UTC hay tích hợp thuật toán ký số phục vụ đào tạo và nghiên cứu.
+    \item \textbf{Các thư viện và dự án mã nguồn mở:}
+    \begin{itemize}[leftmargin=1.3em,itemsep=2pt]
+        \item \textit{OpenDroneID Core C}~\cite{OpenDroneID_CoreC}: Thư viện tham chiếu chuẩn C cho phép mã hóa/giải mã đúng đặc tả ASTM F3411 và prEN~4709-002, nhưng không bao gồm lớp nhận MAVLink, giám sát tuổi mẫu hay trình điều khiển phát sóng vô tuyến BLE/Wi-Fi.
+        \item \textit{ArduRemoteID}~\cite{ArduRemoteID}: Firmware mã nguồn mở chạy trên ESP32 hỗ trợ phát BLE và Wi-Fi, nhưng thiết kế gắn chặt với hệ sinh thái ArduPilot và ít chú trọng cơ chế chứng cứ thời gian UTC nhiều tầng hoặc ký số xác thực đa trang bảo toàn bộ đếm theo \texttt{BUR0060}.
+        \item \textit{OpenDroneID Android Receiver}~\cite{OpenDroneID_Android} và \textit{Drone Scanner}~\cite{DroneScanner_App}: Các ứng dụng di động phía máy thu cho phép thu quét đồng thời nhiều UAV qua BLE và Wi-Fi, đóng vai trò công cụ đối chiếu thực tế cho thiết bị phát.
+    \end{itemize}
+\end{enumerate}
+
+Bảng~\ref{tab:so_sanh_giai_phap} đối chiếu tổng quan các giải pháp hiện hữu với hệ thống do đề tài đề xuất.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.28}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{So sánh các giải pháp Broadcast Remote ID hiện hữu với đề tài}
+\label{tab:so_sanh_giai_phap}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{3.1cm}|>{\centering\arraybackslash}m{1.35cm}|>{\centering\arraybackslash}m{2.05cm}|>{\centering\arraybackslash}m{2.25cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Giải pháp} & \textbf{Mã nguồn} & \textbf{Bộ bản tin} & \textbf{Phát sóng RF} & \centering\arraybackslash\textbf{Đặc điểm / Hạn chế chính} \\
+\hline
+BlueMark / Holybro (thương mại) & Đóng & Đầy đủ (chuẩn hóa) & BLE / Wi-Fi & Đạt chứng nhận thương mại nhưng chi phí cao, đóng kín firmware, không tùy biến được. \\
+\hline
+OpenDroneID Core~C~\cite{OpenDroneID_CoreC} & Mở & Đầy đủ (chỉ codec) & Không tích hợp & Thư viện tham chiếu mã hóa/giải mã; thiếu tầng MAVLink, kiểm định tuổi mẫu và tầng RF. \\
+\hline
+ArduRemoteID~\cite{ArduRemoteID} & Mở & Cơ bản (ít Auth) & BLE / Wi-Fi & Gắn chặt hệ sinh thái ArduPilot; thiếu kiểm định chứng cứ UTC nghiêm ngặt và ký số đa trang. \\
+\hline
+\textbf{Đề tài (ESP32-RemoteID)} & \textbf{Mở} & \textbf{6/6 + Pack + Auth} & \textbf{BLE 4.x + Wi-Fi Beacon/NAN} & Kiến trúc phân lớp tách phần cứng, có kiểm định tuổi mẫu/UTC, ký ECDSA P-256 / HMAC-SHA256 và 34 bộ test tự động. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{Khoảng trống công nghệ}
+Từ khảo sát trên, khoảng trống công nghệ nằm ở một nền tảng \textbf{mã nguồn mở, chi phí thấp, phân tách lớp rõ ràng để dễ kiểm chứng}, vừa triển khai đầy đủ 6 loại bản tin ASTM F3411-22a (gồm cả xác thực mật mã đa trang tuân thủ \texttt{BUR0060}), vừa tích hợp cơ chế kiểm soát nghiêm ngặt độ tươi mới của mẫu vị trí và chứng cứ thời gian UTC, đồng thời vận hành ổn định phát sóng kép BLE Legacy và Wi-Fi Beacon/NAN trên một chip ESP32 duy nhất.
+
+\section{Mục tiêu, đối tượng và phạm vi nghiên cứu}
+\subsection{Mục tiêu đề tài}
+Đề tài tập trung thiết kế, hiện thực và kiểm chứng một thiết bị \textbf{Broadcast Remote ID} độc lập trên nền tảng M5StickC Plus (chip ESP32-PICO-D4)~\cite{M5StickCPlus_Docs,ESP32_PICO_D4} dựa trên dữ liệu telemetry từ Flight Controller qua giao thức MAVLink v2~\cite{MAVLink_v2}, hướng tới bốn mục tiêu cụ thể:
+\begin{enumerate}[leftmargin=1.5em,itemsep=3pt]
+    \item Thiết kế kiến trúc hệ thống gửi -- nhận toàn trình (từ Flight Controller / bộ giả lập HIL đến thiết bị phát ESP32 và thiết bị thu Android), bảo đảm khả năng quét và phân tách đồng thời nhiều UAV.
+    \item Xây dựng pipeline đọc và chuẩn hóa MAVLink v2 sang \texttt{DroneStateV1}, tích hợp bộ giám sát độ tuổi mẫu vị trí (\texttt{RidLocationAgeMonitor}), chốt điểm cất cánh (\texttt{RidTakeoffSnapshot}) và cổng kiểm định chứng cứ UTC (\texttt{RidSystemTimestampGate}).
+    \item Hiện thực đầy đủ 6 bản tin 25~byte ASTM F3411-22a~\cite{ASTM_F3411_22a}, \textit{Message Pack} (1--9 bản tin) và lớp ký số xác thực đa trang ECDSA P-256 / HMAC-SHA256.
+    \item Hiện thực phát sóng kép 2,4~GHz cộng sinh ổn định (BLE 4.x Legacy + Wi-Fi Beacon/NAN) trên M5StickC Plus, đối chiếu bộ mã hóa với \textit{OpenDroneID Core C} và kiểm chứng thu nhận thực tế trên ứng dụng \textit{Drone Scanner}.
+\end{enumerate}
+
+\subsection{Đối tượng và phạm vi nghiên cứu}
+\begin{itemize}[leftmargin=1.5em,itemsep=3pt]
+    \item \textbf{Phần cứng phát (Transmitter):} M5StickC Plus tích hợp chip ESP32-PICO-D4 (240~MHz, 320~KB RAM, 4~MB Flash). Ở chế độ gắn UAV, mạch đọc MAVLink v2 qua cổng Grove UART2 (\texttt{GPIO33} RX, \texttt{GPIO32} TX, 115200~bps). Trong kiểm thử trên bàn (HIL), hệ thống được xác minh qua cả cầu USB--TTL CP2102~\cite{CP2102_Datasheet} nối vào UART2 lẫn chế độ song công USB--UART0 tích hợp (\texttt{RID\_USB\_MAVLINK\_INPUT=1}) với kịch bản giả lập \texttt{tests/mavlink\_sim.py}.
+    \item \textbf{Giới hạn phạm vi:} Do chip ESP32-PICO-D4 chỉ hỗ trợ Bluetooth 4.2, phương thức \textit{Bluetooth 5.x Long Range (LE Coded PHY)} và mô-đun GNSS độc lập nằm ngoài phạm vi hiện thực lần này. Đề tài tập trung vào mô hình \textbf{Broadcast Remote ID} (không triển khai \textit{Network Remote ID} qua 4G/Internet); các chuỗi định danh và khóa ký số là giá trị phát triển (\textit{development-only}) hợp lệ về cú pháp ASTM.
+    \item \textbf{Phía thu (Receiver):} Phân tích kiến trúc thiết bị thu và khả năng quét đa UAV trên nền tảng di động Android, sử dụng ứng dụng \textit{Drone Scanner}~\cite{DroneScanner_App} để kiểm chứng thu sóng thực tế.
+\end{itemize}
+
+\section{Phương pháp nghiên cứu và đóng góp của đề tài}
+Đề tài kết hợp ba phương pháp xuyên suốt: (i) \textit{nghiên cứu chuẩn mực từ đặc tả gốc} (đối chiếu trực tiếp các bảng Table~1, Table~6--13, Table~18--20 và yêu cầu \texttt{BUR0010}--\texttt{BUR0060} của ASTM F3411-22a); (ii) \textit{thiết kế tách lớp độc lập phần cứng (Hardware Abstraction)} nhằm chạy kiểm thử hồi quy chéo từng byte với \textit{OpenDroneID Core C} trên máy tính host; và (iii) \textit{thực nghiệm phần cứng trong vòng lặp (HIL)} trực tiếp trên M5StickC Plus kết hợp thu sóng thật bằng điện thoại Android.
+
+Các đóng góp kỹ thuật chính của đề tài gồm: (1) hoàn thiện hệ thống firmware phân lớp 6 tầng gồm 44 tệp header và 26 tệp nguồn độc lập nền tảng; (2) hiện thực đầy đủ \textit{Operator ID}, \textit{Self-ID}, \textit{Message Pack}, \textit{Authentication} đa trang ECDSA P-256 / HMAC-SHA256 giữ nguyên bộ đếm \texttt{BUR0060}; (3) xây dựng tầng ăng-ten phát sóng kép BLE Legacy + Wi-Fi Beacon/NAN kèm xử lý lỗi cộng sinh \texttt{WIFI\_PS\_MIN\_MODEM}; và (4) xây dựng công cụ mô phỏng HIL \texttt{tests/mavlink\_sim.py} hỗ trợ kiểm chứng toàn trình.
+
+\section{Kế hoạch và lộ trình triển khai dự án}
+\label{sec:kehoach-tiendido}
+Đề tài được triển khai trong học kỳ 261 (10/2026 -- 12/2026) theo quy trình quản lý phiên bản Git phân nhánh độc lập cho từng phân hệ như minh họa ở Hình~\ref{fig:git_roadmap} và chi tiết tại Bảng~\ref{tab:kehoach-tiendido}.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.55cm]
+  \node[process, text width=2.25cm, minimum height=1.25cm] (g1) {\textbf{GĐ 1}\\10/2026\\\scriptsize\texttt{main}\\MAVLink + Loc};
+  \node[process, right=of g1, text width=2.3cm, minimum height=1.25cm] (g2) {\textbf{GĐ 2}\\10/2026\\\scriptsize\texttt{pr1-operator-id}\\Basic + OpID + BLE};
+  \node[process, right=of g2, text width=2.35cm, minimum height=1.25cm] (g3) {\textbf{GĐ 3}\\11/2026\\\scriptsize\texttt{pr2-system}\\Takeoff + UTC + Sys};
+  \node[secbox, right=of g3, text width=2.4cm, minimum height=1.25cm] (g4) {\textbf{GĐ 4}\\11--12/2026\\\scriptsize\texttt{feature/auth}\\Self-ID + Pack + ECDSA};
+  \node[action, right=of g4, text width=2.35cm, minimum height=1.25cm] (g5) {\textbf{GĐ 5}\\04/12/2026\\\scriptsize\texttt{feature/antenna}\\BLE TX + Wi-Fi NAN};
+  \node[appbox, right=of g5, text width=2.35cm, minimum height=1.25cm] (g6) {\textbf{GĐ 6}\\17--18/12/2026\\\scriptsize Bring-up \& HIL\\M5StickC + App};
+
+  \draw[arrow] (g1) -- (g2);
+  \draw[arrow] (g2) -- (g3);
+  \draw[arrow] (g3) -- (g4);
+  \draw[arrow] (g4) -- (g5);
+  \draw[arrow] (g5) -- (g6);
+\end{tikzpicture}%
+}
+\caption{Lộ trình phát triển và hợp nhất các nhánh Git của dự án ESP32-RemoteID}
+\label{fig:git_roadmap}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Tiến độ triển khai và các cột mốc hợp nhất mã nguồn}
+\label{tab:kehoach-tiendido}
+\begin{tabularx}{\textwidth}{|>{\centering\arraybackslash}m{1.1cm}|>{\centering\arraybackslash}m{2.55cm}|>{\raggedright\arraybackslash}m{3.75cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\textbf{GĐ} & \textbf{Thời gian} & \centering\textbf{Nhánh / Mốc Git} & \centering\arraybackslash\textbf{Nội dung công việc chính đã hoàn thành} \\
+\hline
+1 & 15/10 -- 17/10/2026 & \texttt{main} (\texttt{b73c1eb}--\texttt{6ec998e}) & Khởi tạo dự án PlatformIO, bộ đọc MAVLink UART, \texttt{DroneStateV1}, \texttt{MavlinkAdapter} và mã hóa Location/Vector (\texttt{0x1}). \\
+\hline
+2 & 18/10 -- 28/10/2026 & \texttt{feature/operator\_id}, \texttt{pr1-operator-id} & Nghiên cứu ASTM F3411-22a, hiện thực \texttt{Basic ID}, BLE Legacy broadcast, \texttt{RidOperatorIdEncoder} và hợp nhất vào \texttt{main} (\texttt{0d65380}). \\
+\hline
+3 & 29/10 -- 27/11/2026 & \texttt{integration/\allowbreak pr2-system} (\texttt{f803920}) & Hiện thực \textit{System Message} (\texttt{0x4}), \texttt{RidTakeoffSnapshot}, \texttt{RidUtcEvidence}, \texttt{RidSystemTimestampGate} và chẩn đoán L4. \\
+\hline
+4 & 28/11 -- 04/12/2026 & \texttt{feature/\allowbreak authentication\_message} (\texttt{60944a5}) & Hợp nhất \texttt{pr2-system}; hoàn thiện \textit{Self-ID} (\texttt{0x3}), \textit{Message Pack} (\texttt{0xF}), \textit{Authentication} (\texttt{0x2}) với ECDSA P-256 / HMAC-SHA256. \\
+\hline
+5 & 04/12/2026 & \texttt{feature/antenna} (\texttt{e29bbcc}) & Hoàn thiện tầng ăng-ten 2,4~GHz: công suất BLE (+9~dBm), \texttt{RidWifiFrameBuilder}, \texttt{RidWifiBroadcaster}, \texttt{Esp32RidWifiTransport}. \\
+\hline
+6 & 17/12 -- 18/12/2026 & Kiểm thử phần cứng \& báo cáo & Nạp firmware lên M5StickC Plus, vá lỗi \texttt{WIFI\_PS\_MIN\_MODEM}, xây dựng \texttt{tests/mavlink\_sim.py}, kiểm chứng HIL 1/HIL 2, thu sóng \textit{Drone Scanner} và hoàn thiện báo cáo. \\
+\hline
+\end{tabularx}
+\end{table}

@@ -57,10 +57,17 @@ int32_t Esp32RidWifiTransport::begin(uint8_t channel, int8_t maxTxPowerQuarterDb
         return err;
     }
 
-    // Disable Wi-Fi modem sleep so raw 802.11 Beacon/NAN broadcasts stay timely,
-    // while keeping BLE+Wi-Fi software coexistence balanced on the 2.4 GHz antenna.
+    // ESP-IDF requires Wi-Fi modem sleep (WIFI_PS_MIN_MODEM) when Wi-Fi and
+    // Bluetooth are both enabled so software coexistence can time-slice the
+    // single 2.4 GHz radio; calling WIFI_PS_NONE aborts in the Wi-Fi task.
+#if (defined(CONFIG_SW_COEXIST_ENABLE) && CONFIG_SW_COEXIST_ENABLE) || \
+    (defined(CONFIG_BT_ENABLED) && CONFIG_BT_ENABLED)
+    initStep = "wifi_ps_min_modem";
+    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+#else
     initStep = "wifi_ps_none";
     esp_wifi_set_ps(WIFI_PS_NONE);
+#endif
 
 #if defined(CONFIG_SW_COEXIST_ENABLE) && CONFIG_SW_COEXIST_ENABLE
     esp_coex_preference_set(ESP_COEX_PREFER_BALANCE);

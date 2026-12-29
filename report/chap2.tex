@@ -1,0 +1,485 @@
+\section{Giới thiệu lại hệ thống, kiến trúc tổng quan và dẫn nhập nền tảng công nghệ}
+Để làm rõ lý do lựa chọn từng tiêu chuẩn, giao thức và linh kiện được trình bày trong chương này, trước hết cần đặt lại bức tranh tổng quan của toàn bộ bài toán đề tài: \textit{``Thiết kế và hiện thực thiết bị nhận dạng từ xa (Remote ID) cho máy bay không người lái dựa trên dữ liệu từ Flight Controller''}.
+
+Xét về bản chất, một hệ thống Broadcast Remote ID hoàn chỉnh không phải là một đoạn mã đơn lẻ mà là một chuỗi xử lý liên thông giữa ba thực thể vật lý: (i) \textbf{Bộ điều khiển bay (Flight Controller)} trên UAV chịu trách nhiệm thu thập cảm biến GPS, khí áp, trạng thái bay và phát telemetry; (ii) \textbf{Thiết bị phát Remote ID gắn ngoài (Transmitter)} đóng vai trò ``cầu chuyển đổi thông minh'' nhận telemetry, kiểm định tính hợp lệ/thời gian, mã hóa, ký số xác thực và phát sóng vô tuyến 2,4~GHz; và (iii) \textbf{Thiết bị thu di động (Receiver)} quét sóng không dây và hiển thị danh tính, quỹ đạo UAV trên bản đồ. Hình~\ref{fig:concept_arch} trình bày sơ đồ kiến trúc mức khái niệm của hệ thống, chỉ rõ vị trí từng mô-đun, các từ khóa cốt lõi của đề tài và nền tảng công nghệ tương ứng cần dùng để giải quyết.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[node distance=0.55cm]
+  % Block 1: FC
+  \node[hwbox, text width=2.85cm, minimum height=2.9cm] (fc) at (0,0) {
+    \textbf{Flight Controller}\\(Pixhawk / ArduPilot)\\[4pt]
+    \scriptsize Cảm biến GNSS, Baro,\\IMU, trạng thái Arm\\[4pt]
+    \textit{\scriptsize Từ khóa:}\\
+    \textbf{\scriptsize Telemetry FC}
+  };
+
+  % Block 2: ESP32 RID Transmitter (container)
+  \node[process, text width=2.55cm, minimum height=1.25cm] (m_in) at (4.35,1.0) {\textbf{Module 1}\\Thu \& giải mã\\\scriptsize Parser UART};
+  \node[data, text width=2.55cm, minimum height=1.25cm] (m_guard) at (4.35,-1.0) {\textbf{Module 2}\\Kiểm định tuổi\\mẫu \& UTC};
+  \node[process, text width=2.65cm, minimum height=1.25cm] (m_codec) at (7.65,1.0) {\textbf{Module 3}\\Mã hóa 6 bản tin\\25 B \& Pack};
+  \node[secbox, text width=2.65cm, minimum height=1.25cm] (m_auth) at (7.65,-1.0) {\textbf{Module 4}\\Ký số xác thực\\đa trang};
+  \node[action, text width=2.7cm, minimum height=3.1cm] (m_rf) at (11.0,0) {\textbf{Module 5}\\Lập lịch \& phát\\sóng kép 2,4~GHz\\[4pt]\scriptsize BLE 4.x Legacy\\Wi-Fi Beacon/NAN\\RF Coexistence};
+
+  \begin{scope}[on background layer]
+    \node[groupbox, fill=softblue!25, fit=(m_in)(m_guard)(m_codec)(m_auth)(m_rf), inner sep=9pt, label={[font=\footnotesize\bfseries, text=hcmutblue]above:Thiết bị phát Remote ID độc lập (M5StickC Plus / ESP32-PICO-D4)}] (esp) {};
+  \end{scope}
+
+  % Block 3: Receiver
+  \node[appbox, text width=3.15cm, minimum height=3.1cm] (rx) at (15.45,0) {
+    \textbf{Thiết bị thu \& App}\\(Android Smartphone)\\[4pt]
+    \scriptsize Quét BLE / Wi-Fi\\Giải mã đa UAV\\Hiển thị bản đồ\\[4pt]
+    \textit{\scriptsize Ứng dụng kiểm chứng:}\\
+    \textbf{\scriptsize Drone Scanner}
+  };
+
+  % Arrows between internal modules
+  \draw[arrow] (fc.east) -- node[above, font=\scriptsize, align=center]{UART\\115200} (m_in.west |- fc.east);
+  \draw[arrow] (m_in.south) -- (m_guard.north);
+  \draw[arrow] (m_in.east) -- (m_codec.west);
+  \draw[arrow] (m_guard.east) -- (m_codec.south west);
+  \draw[arrow] (m_guard.east) -- (m_auth.west);
+  \draw[arrow] (m_codec.south) -- (m_auth.north);
+  \draw[arrow] (m_codec.east) -- (m_rf.west |- m_codec.east);
+  \draw[arrow] (m_auth.east) -- (m_rf.west |- m_auth.east);
+  \draw[arrow, draw=green!50!black, line width=1.2pt] (m_rf.east) -- node[above, font=\scriptsize, text=green!45!black, align=center]{RF 2,4 GHz\\Không kết nối} (rx.west);
+
+  % Bottom Technology Mapping Callouts
+  \node[draw=hcmutaccent, rounded corners=3pt, fill=white, font=\scriptsize, text width=2.85cm, align=center] (t1) at (1.9,-3.15) {\textbf{Công nghệ 1}\\Giao thức \textbf{MAVLink v2}\\(Mục~\ref{sec:theo_mavlink})};
+  \node[draw=hcmutaccent, rounded corners=3pt, fill=white, font=\scriptsize, text width=2.95cm, align=center] (t2) at (5.7,-3.15) {\textbf{Công nghệ 2}\\Chuẩn \textbf{ASTM F3411-22a}\\(Mục~\ref{sec:theo_astm})};
+  \node[draw=violet!70!black, rounded corners=3pt, fill=white, font=\scriptsize, text width=2.85cm, align=center] (t3) at (9.3,-3.15) {\textbf{Công nghệ 3}\\\textbf{ECDSA P-256} / HMAC\\(Mục~\ref{sec:theo_crypto})};
+  \node[draw=green!50!black, rounded corners=3pt, fill=white, font=\scriptsize, text width=3.15cm, align=center] (t4) at (13.3,-3.15) {\textbf{Công nghệ 4 \& 5}\\\textbf{BLE/Wi-Fi} + \textbf{ESP32/Android}\\(Mục~\ref{sec:theo_rf}--\ref{sec:theo_hw})};
+
+  \draw[darrow, draw=hcmutaccent] (t1.north) -- (1.9,-0.25);
+  \draw[darrow, draw=hcmutaccent] (t2.north) -- (5.7,-1.85);
+  \draw[darrow, draw=violet!70!black] (t3.north) -- (8.3,-1.85);
+  \draw[darrow, draw=green!50!black] (t4.north) -- (12.1,-1.85);
+  \draw[darrow, draw=green!50!black] (t4.north east) -- (rx.south);
+\end{tikzpicture}%
+}
+\caption{Kiến trúc khái niệm tổng quan của hệ thống và ánh xạ từ mô-đun / từ khóa đề tài sang nền tảng công nghệ}
+\label{fig:concept_arch}
+\end{figure}
+
+Từ sơ đồ trên, Bảng~\ref{tab:tech_mapping} giải trình trực tiếp mối liên kết giữa từng khối chức năng, bài toán kỹ thuật đặt ra và lý do lựa chọn từng nền tảng công nghệ sẽ được phân tích sâu ở các mục tiếp theo.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Ánh xạ từ mô-đun / từ khóa đề tài sang nền tảng công nghệ xử lý}
+\label{tab:tech_mapping}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{3.1cm}|>{\raggedright\arraybackslash}m{4.5cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Khối / Từ khóa} & \centering\textbf{Bài toán kỹ thuật cần giải quyết} & \centering\arraybackslash\textbf{Nền tảng công nghệ lựa chọn} \\
+\hline
+Kết nối Flight Controller & Đọc vị trí, độ cao, vận tốc, áp suất, trạng thái Arm và đồng hồ UTC từ FC theo thời gian thực qua UART. & \textbf{MAVLink v2} (nhị phân gọn nhẹ, có CRC-16/MCRF4XX, chuẩn mặc định của Pixhawk / ArduPilot). \\
+\hline
+Định dạng gói Remote ID & Chuẩn hóa thông tin UAV sao cho mọi máy thu không cần biết UAV dùng FC hay firmware nào. & \textbf{ASTM F3411-22a} (6 bản tin cố định 25~byte + Message Pack, đối chiếu \textit{OpenDroneID Core C}). \\
+\hline
+Chống giả mạo định danh & Bảo vệ định danh UAV khỏi giả mạo mà vẫn vừa khung 25~byte nhỏ hẹp của kênh vô tuyến. & \textbf{SHA-256, ECDSA P-256 (RFC~6979)} qua \texttt{mbedtls} và \textbf{HMAC-SHA256} phân trang tuân thủ \texttt{BUR0060}. \\
+\hline
+Phát sóng không dây trực tiếp & Truyền dữ liệu quảng bá một chiều không cần ghép đôi/Internet, tương thích điện thoại phổ thông. & \textbf{BLE 4.x Legacy} (kênh 37/38/39) kết hợp \textbf{Wi-Fi Beacon \& Wi-Fi NAN} (IEEE~802.11, kênh~6). \\
+\hline
+Phần cứng xử lý nhúng & Chi phí thấp, nhỏ gọn gắn được lên UAV, tích hợp đồng thời BLE + Wi-Fi + UART + tăng tốc mật mã. & \textbf{M5StickC Plus (ESP32-PICO-D4)} chạy ESP-IDF v4.4 hỗ trợ \textit{software RF coexistence}. \\
+\hline
+Thiết bị thu \& Giám sát & Thu quét đồng thời nhiều UAV phát sóng BLE/Wi-Fi trong cùng không phận và hiển thị trực quan. & \textbf{Android OpenDroneID Stack / Drone Scanner} khai thác \texttt{BluetoothLeScanner}, Wi-Fi Beacon và Wi-Fi Aware. \\
+\hline
+\end{tabularx}
+\end{table}
+
+\section{Giao thức truyền thông UAV -- MAVLink v2}
+\label{sec:theo_mavlink}
+MAVLink v2~\cite{MAVLink_v2} là giao thức nhị phân hướng bản tin được sử dụng rộng rãi nhất trên các bộ điều khiển bay nguồn mở như Pixhawk / ArduPilot và PX4. Khác với giao thức văn bản (như NMEA), MAVLink v2 tối ưu băng thông đường truyền UART, hỗ trợ kiểm tra toàn vẹn từng gói bằng mã vòng CRC-16/MCRF4XX (kèm hằng số \texttt{CRC\_EXTRA} chống lệch định nghĩa bản tin) và cắt gọn các byte \texttt{0x00} ở cuối payload (\textit{zero-trimming}). Hình~\ref{fig:mavlink_frame} minh họa cấu trúc một khung MAVLink v2 hoàn chỉnh.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  \tikzset{cell/.style={draw=hcmutblue!80, thick, minimum height=1.1cm, align=center}}
+  \node[cell, fill=softred, minimum width=1.15cm] (b0) at (0.6,0) {\textbf{STX}\\\texttt{0xFD}\\(1 B)};
+  \node[cell, fill=softblue, minimum width=1.05cm, right=0pt of b0] (b1) {\textbf{LEN}\\0--255\\(1 B)};
+  \node[cell, fill=softblue, minimum width=1.05cm, right=0pt of b1] (b2) {\textbf{INC}\\Flags\\(1 B)};
+  \node[cell, fill=softblue, minimum width=1.05cm, right=0pt of b2] (b3) {\textbf{CMP}\\Flags\\(1 B)};
+  \node[cell, fill=softblue, minimum width=1.0cm, right=0pt of b3] (b4) {\textbf{SEQ}\\0--255\\(1 B)};
+  \node[cell, fill=softamber, minimum width=1.15cm, right=0pt of b4] (b5) {\textbf{SYSID}\\FC=1\\(1 B)};
+  \node[cell, fill=softamber, minimum width=1.25cm, right=0pt of b5] (b6) {\textbf{COMPID}\\AP=1\\(1 B)};
+  \node[cell, fill=softgreen, minimum width=1.65cm, right=0pt of b6] (b7) {\textbf{MSGID}\\24-bit LE\\(3 B)};
+  \node[cell, fill=softteal, minimum width=3.1cm, right=0pt of b7] (b8) {\textbf{PAYLOAD}\\Dữ liệu telemetry\\(0--255 B, zero-trimmed)};
+  \node[cell, fill=softpurple, minimum width=1.65cm, right=0pt of b8] (b9) {\textbf{CRC-16}\\MCRF4XX\\(2 B)};
+
+  \draw[decorate, decoration={brace, amplitude=5pt, mirror}, thick, draw=hcmutblue]
+    ($(b1.south west)+(0,-0.15)$) -- ($(b8.south east)+(0,-0.15)$)
+    node[midway, below=6pt, font=\scriptsize\bfseries, text=hcmutblue] {Vùng tính CRC-16/MCRF4XX (+ 1 byte \texttt{CRC\_EXTRA} theo từng \texttt{MSGID})};
+\end{tikzpicture}%
+}
+\caption{Cấu trúc khung gói tin nhị phân của giao thức MAVLink v2}
+\label{fig:mavlink_frame}
+\end{figure}
+
+Telemetry giữa Flight Controller và Ground Control Station mang rất nhiều thông tin kỹ thuật phục vụ điều khiển, trong khi thiết bị Remote ID chỉ cần chọn lọc đúng tập bản tin mô tả trạng thái bay, vị trí 3 chiều, vận tốc và đồng hồ UTC. Bảng~\ref{tab:mavlink_msgs} liệt kê 6 bản tin MAVLink v2 được hệ thống sử dụng.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.2}
+\caption{Các bản tin MAVLink v2 được trích xuất từ Flight Controller}
+\label{tab:mavlink_msgs}
+\begin{tabularx}{\textwidth}{|l|c|c|X|}
+\hline
+\rowcolor{softblue}
+\textbf{Bản tin MAVLink v2} & \textbf{MSGID} & \textbf{CRC\_EXTRA} & \textbf{Thông tin trích xuất cho Remote ID} \\ \hline
+\texttt{HEARTBEAT} & 0 & 50 & Loại phương tiện, \texttt{base\_mode} (cờ \texttt{ARMED}), \texttt{system\_status} \\ \hline
+\texttt{SYSTEM\_TIME} & 2 & 137 & \texttt{time\_unix\_usec}, \texttt{time\_boot\_ms} (đồng bộ đồng hồ UTC) \\ \hline
+\texttt{GPS\_RAW\_INT} & 24 & 24 & \texttt{fix\_type}, số vệ tinh, \texttt{alt\_ellipsoid} (HAE), \texttt{h\_acc/v\_acc/vel\_acc} \\ \hline
+\texttt{SCALED\_PRESSURE} & 29 & 115 & Áp suất tuyệt đối \texttt{press\_abs} (tính độ cao khí áp theo chuẩn ISA) \\ \hline
+\texttt{GLOBAL\_POSITION\_INT} & 33 & 104 & \texttt{lat}, \texttt{lon}, \texttt{alt} (MSL), \texttt{relative\_alt}, vận tốc NED (\texttt{vx, vy, vz}) \\ \hline
+\texttt{EXTENDED\_SYS\_STATE} & 245 & 130 & Trạng thái \texttt{landed\_state} (đang trên mặt đất hay đang bay) \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Tiêu chuẩn Broadcast Remote ID -- ASTM F3411-22a}
+\label{sec:theo_astm}
+\subsection{Mô hình Broadcast Remote ID và bộ 6 bản tin 25~byte}
+Tiêu chuẩn ASTM F3411-22a~\cite{ASTM_F3411_22a} phân biệt rõ hai mô hình là \textit{Network Remote ID} (truyền qua mạng di động/Internet tới máy chủ UTM) và \textit{Broadcast Remote ID} (phát sóng vô tuyến trực tiếp không kết nối tới mọi bộ thu trong tầm phủ sóng). Đề tài triển khai mô hình Broadcast Remote ID vì không phụ thuộc hạ tầng viễn thông, có độ trễ thấp và phù hợp với thiết bị nhúng độc lập gắn trên UAV.
+
+Để tương thích ngay cả với tải trọng rất hạn chế của Bluetooth 4.x Legacy (tối đa 31~byte/gói quảng bá), ASTM F3411-22a chuẩn hóa mọi bản tin đơn lẻ có kích thước cố định đúng \textbf{25~byte}: byte~0 mang tiêu đề \texttt{(MessageType << 4) | ProtocolVersion} (với phiên bản v2 cho ra \texttt{0x02} đến \texttt{0x52}) và 24~byte còn lại chứa dữ liệu được đóng gói chặt theo cấp độ bit. Khi truyền trên kênh có tải trọng lớn hơn (Wi-Fi Beacon hoặc Wi-Fi NAN), tối đa 9 bản tin 25~byte được gom vào một \textbf{Message Pack} (\texttt{0xF2}). Hình~\ref{fig:astm_pack} trực quan hóa cấu trúc bộ 6 bản tin và cơ chế gom gói này.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % Left: 6 single messages (25B each)
+  \node[process, minimum width=4.8cm, minimum height=0.68cm] (m0) at (0,2.5) {\texttt{0x02} \textbf{Basic ID} (25 B) -- Chu kỳ $\le$ 3 s};
+  \node[action, minimum width=4.8cm, minimum height=0.68cm] (m1) at (0,1.65) {\texttt{0x12} \textbf{Location/Vector} (25 B) -- Chu kỳ $\le$ 1 s};
+  \node[secbox, minimum width=4.8cm, minimum height=0.68cm] (m2) at (0,0.8) {\texttt{0x22} \textbf{Authentication} (25 B $\times$ $N$ trang)};
+  \node[process, minimum width=4.8cm, minimum height=0.68cm] (m3) at (0,-0.05) {\texttt{0x32} \textbf{Self-ID} (25 B) -- Mô tả chuyến bay};
+  \node[data, minimum width=4.8cm, minimum height=0.68cm] (m4) at (0,-0.9) {\texttt{0x42} \textbf{System} (25 B) -- Takeoff / Operator};
+  \node[process, minimum width=4.8cm, minimum height=0.68cm] (m5) at (0,-1.75) {\texttt{0x52} \textbf{Operator ID} (25 B) -- Mã CAA};
+
+  % Right Top: BLE Legacy Path
+  \node[hwbox, fill=softgreen, draw=green!50!black, text width=6.1cm, minimum height=1.55cm] (ble) at (7.6,1.65) {
+    \textbf{Kênh BLE 4.x Legacy (tối đa 31~byte/khung)}\\
+    Phát xoay vòng từng bản tin 25~byte đơn lẻ:\\
+    \texttt{[1E 16 FA FF 0D <ctr>][25 B RID]}\\
+    Ưu tiên Location (\texttt{BUR0010} $\le$ 1~s) xen kẽ bản tin tĩnh
+  };
+
+  % Right Bottom: Wi-Fi Message Pack Path
+  \node[hwbox, fill=softteal, draw=teal!75!black, text width=6.1cm, minimum height=2.25cm] (pack) at (7.6,-0.75) {
+    \textbf{Kênh Wi-Fi Beacon / NAN -- Message Pack (\texttt{0xF2})}\\
+    Gom $N \in [1,9]$ bản tin vào 1 khung duy nhất:\\[3pt]
+    \texttt{[0xF2][0x19 (25)][N][Msg\_1]...[Msg\_N]}\\
+    Tổng kích thước: $3 + 25N \le 228$~byte\\
+    (Mặc định đề tài: $N=8$ bản tin = 203~byte)
+  };
+
+  % Arrows
+  \draw[arrow] (m0.east) -- ++(0.65,0) |- (ble.west);
+  \draw[arrow] (m1.east) -- (ble.west);
+  \draw[arrow] (m2.east) -- ++(0.95,0) |- (pack.west);
+  \draw[arrow] (m3.east) -- ++(0.75,0) |- (pack.west);
+  \draw[arrow] (m4.east) -- ++(0.75,0) |- (pack.west);
+  \draw[arrow] (m5.east) -- ++(0.65,0) |- (pack.west);
+  \draw[darrow] (m1.east) -- ++(0.45,0) |- (pack.north west);
+\end{tikzpicture}%
+}
+\caption{Quan hệ giữa 6 loại bản tin 25~byte ASTM F3411-22a, kênh phát đơn BLE và Message Pack trên Wi-Fi}
+\label{fig:astm_pack}
+\end{figure}
+
+Bảng~\ref{tab:message_types} tóm tắt vai trò các loại bản tin, và các tiểu mục tiếp theo phân tích chi tiết cấu trúc byte của từng bản tin trọng tâm.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.2}
+\caption{Tổng hợp các loại bản tin Remote ID theo ASTM F3411-22a~\cite{ASTM_F3411_22a}}
+\label{tab:message_types}
+\begin{tabularx}{\textwidth}{|l|c|c|X|}
+\hline
+\rowcolor{softblue}
+\textbf{Bản tin} & \textbf{Type} & \textbf{Header (v2)} & \textbf{Nội dung chính} \\ \hline
+Basic ID & \texttt{0x0} & \texttt{0x02} & Định danh UAV (ID Type, UAS ID theo ANSI/CTA-2063-A) và loại UAV \\ \hline
+Location/Vector & \texttt{0x1} & \texttt{0x12} & Trạng thái bay, tọa độ WGS84, độ cao, vận tốc 3 trục, hướng và timestamp \\ \hline
+Authentication & \texttt{0x2} & \texttt{0x22} & Chữ ký mật mã chống giả mạo (phân trang từ Page~0 đến Page~15) \\ \hline
+Self-ID & \texttt{0x3} & \texttt{0x32} & Chuỗi mô tả chuyến bay hoặc cảnh báo khẩn cấp (23~byte ASCII) \\ \hline
+System & \texttt{0x4} & \texttt{0x42} & Tọa độ/độ cao người điều khiển hoặc điểm cất cánh, vùng bay và UTC 2019 \\ \hline
+Operator ID & \texttt{0x5} & \texttt{0x52} & Mã đăng ký nhà khai thác do cơ quan hàng không (CAA) cấp (20~byte ASCII) \\ \hline
+Message Pack & \texttt{0xF} & \texttt{0xF2} & Gói gom nối tiếp 1--9 bản tin 25~byte (tối đa 228~byte) \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Nhóm bản tin định danh và mô tả tĩnh (Basic ID, Self-ID, Operator ID)}
+Ba bản tin tĩnh khai báo danh tính phương tiện (\textit{Basic ID} -- hỗ trợ số sê-ri theo chuẩn ANSI/CTA-2063-A~\cite{CTA_2063_A} loại trừ ký tự \texttt{I} và \texttt{O}), mục đích vận hành (\textit{Self-ID}) và định danh nhà khai thác (\textit{Operator ID} theo Table~12). Toàn bộ chuỗi ký tự đều dùng mã ASCII in được (\texttt{0x20}--\texttt{0x7E}) và đệm null \texttt{0x00} ở các byte trống (Bảng~\ref{tab:basic_op_self_fmt}).
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.2}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Cấu trúc byte của các bản tin Basic ID, Self-ID và Operator ID (25~byte)}
+\label{tab:basic_op_self_fmt}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{2.5cm}|>{\centering\arraybackslash}m{1.9cm}|>{\centering\arraybackslash}m{1.3cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Bản tin} & \textbf{Offset (byte)} & \textbf{Độ dài} & \centering\arraybackslash\textbf{Trường dữ liệu \& Giá trị} \\ \hline
+\multirow{4}{2.4cm}{Basic ID (\texttt{0x02})} & 0 & 1 & Header: \texttt{MsgType = 0}, \texttt{ProtoVer = 2} (\texttt{0x02}) \\
+ & 1 & 1 & Bit 7..4: \texttt{ID Type} (1 = Serial, 2 = CAA Reg.); Bit 3..0: \texttt{UA Type} \\
+ & 2--21 & 20 & \texttt{UAS ID} (ASCII, đệm null \texttt{0x00}) \\
+ & 22--24 & 3 & Reserved (\texttt{0x00}) \\ \hline
+\multirow{3}{2.4cm}{Self-ID (\texttt{0x32})} & 0 & 1 & Header: \texttt{MsgType = 3}, \texttt{ProtoVer = 2} (\texttt{0x32}) \\
+ & 1 & 1 & \texttt{DescType} (0 = Text, 1 = Emergency, 2 = Extended, 201--255 = Private) \\
+ & 2--24 & 23 & \texttt{Description} (ASCII in được, đệm null \texttt{0x00}) \\ \hline
+\multirow{4}{2.4cm}{Operator ID (\texttt{0x52})} & 0 & 1 & Header: \texttt{MsgType = 5}, \texttt{ProtoVer = 2} (\texttt{0x52}) \\
+ & 1 & 1 & \texttt{OperatorIdType} (0 = CAA Operator ID, 1--200 = Reserved) \\
+ & 2--21 & 20 & \texttt{Operator ID} (ASCII \texttt{0x20}--\texttt{0x7E}, đệm null \texttt{0x00}) \\
+ & 22--24 & 3 & Reserved (\texttt{0x00}) \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Bản tin động Location/Vector (Type \texttt{0x1}) và System (Type \texttt{0x4})}
+\textit{Location/Vector} (Table~6 ASTM F3411-22a) là bản tin động quan trọng nhất, yêu cầu cập nhật tối đa mỗi 1~giây (\texttt{BUR0010}). Để nén đầy đủ vị trí 3D, vận tốc 3D, độ chính xác và dấu thời gian vào 24~byte, chuẩn áp dụng kỹ thuật lượng tử hóa phi tuyến: tọa độ WGS84 lưu dưới dạng số nguyên có dấu 32-bit nhân $10^7$ (độ phân giải $\approx 11$~mm); độ cao dùng công thức $(\text{alt}_{\text{m}} + 1000)/0{,}5$; vận tốc ngang $v_h$ dùng bit \textit{Speed Multiplier} $M$ ($M=0$: bước 0,25~m/s khi $v_h < 63{,}75$~m/s; $M=1$: bước 0,75~m/s tới 254,25~m/s); hướng bay trên mặt đất $\theta \in [0^\circ, 360^\circ)$ tách thành bit Đông/Tây $EW$ và giá trị $\theta \bmod 180^\circ$ (Bảng~\ref{tab:loc_bytes}).
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.18}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Cấu trúc chi tiết 25~byte bản tin Location/Vector (\texttt{0x12}, Table~6 ASTM F3411-22a)}
+\label{tab:loc_bytes}
+\begin{tabularx}{\textwidth}{|>{\centering\arraybackslash}m{1.75cm}|>{\centering\arraybackslash}m{1.25cm}|>{\raggedright\arraybackslash}m{3.4cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\textbf{Offset} & \textbf{Độ dài} & \centering\textbf{Trường} & \centering\arraybackslash\textbf{Định dạng / Quy tắc mã hóa (Little-Endian)} \\ \hline
+0 & 1 & Header & \texttt{0x12} (\texttt{MsgType = 1}, \texttt{ProtoVer = 2}) \\ \hline
+1 & 1 & Status / Flags & Bit 7..4: Status; Bit 2: HeightType; Bit 1: EW; Bit 0: SpeedMult \\ \hline
+2 & 1 & Track Direction & \texttt{uint8}: $0$--$179^\circ$ (cộng $180^\circ$ nếu $EW = 1$); 361 = unknown \\ \hline
+3 & 1 & Speed & \texttt{uint8}: bước 0,25~m/s ($M=0$) hoặc 0,75~m/s ($M=1$); 255 = unknown \\ \hline
+4 & 1 & Vert. Speed & \texttt{int8}: bước 0,5~m/s (dương lên, $\pm 62$~m/s); 126 = unknown \\ \hline
+5--8 & 4 & Latitude & \texttt{int32}: $\text{deg} \times 10^7$ (0 = unknown) \\ \hline
+9--12 & 4 & Longitude & \texttt{int32}: $\text{deg} \times 10^7$ (0 = unknown) \\ \hline
+13--14 & 2 & Pressure Alt. & \texttt{uint16}: $(\text{alt}_{\text{m}} + 1000) / 0{,}5$ (0 = unknown / $-1000$~m) \\ \hline
+15--16 & 2 & Geodetic Alt. & \texttt{uint16}: $(\text{HAE}_{\text{m}} + 1000) / 0{,}5$ (WGS84) \\ \hline
+17--18 & 2 & Height & \texttt{uint16}: $(\text{height}_{\text{m}} + 1000) / 0{,}5$ (Above Takeoff hoặc AGL) \\ \hline
+19 & 1 & Vert / Horiz Acc. & Bit 7..4: VertAccuracy (0--15); Bit 3..0: HorizAccuracy (0--15) \\ \hline
+20 & 1 & Baro / Speed Acc. & Bit 7..4: BaroAccuracy (0--15); Bit 3..0: SpeedAccuracy (0--15) \\ \hline
+21--22 & 2 & Timestamp & \texttt{uint16}: số 1/10 giây kể từ đầu giờ UTC (\texttt{0xFFFF} = unknown) \\ \hline
+23--24 & 2 & TS Acc. \& Res. & Byte 23 (bit 3..0): độ chính xác timestamp (0,1~s); Byte 24: \texttt{0x00} \\ \hline
+\end{tabularx}
+\end{table}
+
+Trong khi đó, \textit{System Message} (\texttt{0x42}, Table~11) khai báo tọa độ và độ cao điểm cất cánh (\textit{Takeoff} = 0, dùng cho mô-đun phát gắn ngoài) hoặc người điều khiển (\textit{Dynamic/Fixed}), thông tin vùng bay và dấu thời gian UTC 32-bit tính bằng giây kể từ mốc \textbf{00:00:00 ngày 01/01/2019 UTC} ($t_{\text{ASTM}} = t_{\text{Unix}} - 1{.}546{.}300{.}800$).
+
+\section{Nền tảng mật mã học và phân trang bản tin Authentication}
+\label{sec:theo_crypto}
+Bản tin \textit{Authentication} (\texttt{0x22}, Table~8 \& 9) ngăn chặn giả mạo định danh bằng chữ ký mật mã. Vì chữ ký dài hơn 17~byte không vừa một bản tin đơn 25~byte, ASTM F3411-22a quy định cơ chế phân trang từ Page~0 (chứa header mở rộng, timestamp 32-bit và 17~byte chữ ký đầu) đến các trang kế tiếp Page~$1 \dots N-1$ (mỗi trang chứa 23~byte chữ ký), kèm ràng buộc \texttt{BUR0060}: toàn bộ các trang của cùng một chữ ký phải chia sẻ chung một giá trị \textit{Message Counter} và cùng timestamp.
+
+Hệ thống hỗ trợ ba chuẩn mật mã chuẩn hóa quốc tế:
+\begin{itemize}[leftmargin=1.5em,itemsep=3pt]
+    \item \textbf{SHA-256 (FIPS PUB 180-4)~\cite{FIPS_180_4}:} Băm dữ liệu cần bảo vệ (ví dụ \texttt{Basic ID} kết hợp \texttt{Timestamp}) thành chuỗi tóm lược 32~byte chống sửa đổi.
+    \item \textbf{ECDSA P-256 tất định (RFC~6979)~\cite{RFC6979}:} Sử dụng cặp khóa bất đối xứng $(d, Q)$ trên đường cong \texttt{secp256r1}. Việc suy dẫn số nonce $k$ tất định qua HMAC-DRBG loại bỏ rủi ro rò rỉ khóa bí mật $d$ do bộ sinh số ngẫu nhiên yếu trên vi điều khiển nhúng. Chữ ký $r \parallel s$ dài 64~byte, chiếm đúng $N = 4$~trang ($17 + 23 + 23 + 1 = 64$~byte).
+    \item \textbf{HMAC-SHA256 (FIPS PUB 198-1)~\cite{FIPS_198_1}:} Tạo thẻ xác thực đối xứng 32~byte ($N = 2$~trang: $17 + 15 = 32$~byte), nhẹ và chạy thuần C++ không phụ thuộc thư viện phần cứng, phù hợp kiểm thử chéo trên máy tính host.
+\end{itemize}
+
+Hình~\ref{fig:ecdsa_paging} mô tả toàn bộ luồng tạo chữ ký ECDSA P-256 và cắt phân trang 4 trang, còn Bảng~\ref{tab:auth_pages} và Bảng~\ref{tab:crypto_cmp} tổng hợp bố cục trang cùng so sánh hai cơ chế ký số.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  \node[process, text width=3.1cm, minimum height=1.2cm] (in) at (0,0) {\textbf{Đầu vào xác thực}\\Basic ID (25 B)\\+ Timestamp (4 B)};
+  \node[secbox, text width=2.5cm, minimum height=1.2cm] (sha) at (3.7,0) {\textbf{SHA-256}\\Mã băm 32~byte\\$H(m)$};
+  \node[secbox, text width=3.2cm, minimum height=1.2cm] (sig) at (7.4,0) {\textbf{ECDSA P-256 (RFC~6979)}\\Khóa bí mật $d$ (32 B)\\$\rightarrow$ Chữ ký $r \parallel s$ (64 B)};
+
+  \node[data, text width=3.3cm, minimum height=0.62cm] (p0) at (12.1,1.35) {\textbf{Page 0:} Header + TS + 17 B đầu};
+  \node[data, text width=3.3cm, minimum height=0.62cm] (p1) at (12.1,0.45) {\textbf{Page 1:} Header + 23 B tiếp};
+  \node[data, text width=3.3cm, minimum height=0.62cm] (p2) at (12.1,-0.45) {\textbf{Page 2:} Header + 23 B tiếp};
+  \node[data, text width=3.3cm, minimum height=0.62cm] (p3) at (12.1,-1.35) {\textbf{Page 3:} Header + 1 B cuối + 22 B \texttt{0x00}};
+
+  \begin{scope}[on background layer]
+    \node[groupbox, fill=softamber!30, fit=(p0)(p1)(p2)(p3), label={[font=\scriptsize\bfseries, text=brown!70!black]below:Đóng băng tập trang (cùng \texttt{counter} -- BUR0060)}] (fbox) {};
+  \end{scope}
+
+  \draw[arrow] (in) -- (sha);
+  \draw[arrow] (sha) -- (sig);
+  \draw[arrow] (sig.east) -- ++(0.5,0) |- (p0.west);
+  \draw[arrow] (sig.east) -- ++(0.5,0) |- (p1.west);
+  \draw[arrow] (sig.east) -- ++(0.5,0) |- (p2.west);
+  \draw[arrow] (sig.east) -- ++(0.5,0) |- (p3.west);
+\end{tikzpicture}%
+}
+\caption{Quy trình băm SHA-256, ký ECDSA P-256 (64~byte) và phân trang 4 trang theo ASTM F3411-22a}
+\label{fig:ecdsa_paging}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.18}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{Cấu trúc phân trang bản tin Authentication (\texttt{0x22}, Table~8 \& 9) với chữ ký ECDSA 64~byte}
+\label{tab:auth_pages}
+\begin{tabularx}{\textwidth}{|>{\centering\arraybackslash}m{1.7cm}|>{\centering\arraybackslash}m{1.8cm}|>{\centering\arraybackslash}m{1.3cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\textbf{Trang} & \textbf{Offset} & \textbf{Độ dài} & \centering\arraybackslash\textbf{Nội dung (ECDSA P-256, $L = 64$~byte, $N = 4$~trang)} \\ \hline
+\multirow{5}{*}{Page 0} & 0 & 1 & Header \texttt{0x22} \\
+ & 1 & 1 & Bit 7..4: \texttt{AuthType} (1 = UAS ID Sig.); Bit 3..0: \texttt{DataPage = 0} \\
+ & 2--3 & 2 & \texttt{LastPageIndex = 3}, \texttt{Length = 64} \\
+ & 4--7 & 4 & \texttt{Timestamp} (\texttt{uint32} LE, giây từ 01/01/2019 00:00:00 UTC) \\
+ & 8--24 & 17 & \texttt{AuthData[0..16]} (17~byte đầu của chữ ký $r \parallel s$) \\ \hline
+Page 1 & 0--24 & 25 & Header \texttt{0x22}, \texttt{DataPage = 1}, \texttt{AuthData[17..39]} (23~byte) \\ \hline
+Page 2 & 0--24 & 25 & Header \texttt{0x22}, \texttt{DataPage = 2}, \texttt{AuthData[40..62]} (23~byte) \\ \hline
+Page 3 & 0--24 & 25 & Header \texttt{0x22}, \texttt{DataPage = 3}, \texttt{AuthData[63]} (1~byte) + 22~byte \texttt{0x00} \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.2}
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+\caption{So sánh hai cơ chế ký số được hỗ trợ trong đề tài}
+\label{tab:crypto_cmp}
+\begin{tabularx}{\textwidth}{|>{\raggedright\arraybackslash}m{2.85cm}|>{\centering\arraybackslash}m{1.8cm}|>{\centering\arraybackslash}m{1.75cm}|>{\centering\arraybackslash}m{2.5cm}|>{\raggedright\arraybackslash}X|}
+\hline
+\rowcolor{softblue}
+\centering\textbf{Thuật toán} & \textbf{Độ dài (B)} & \textbf{Số trang} & \textbf{Mô hình khóa} & \centering\arraybackslash\textbf{Vai trò trong hệ thống} \\ \hline
+ECDSA P-256 (RFC~6979) & 64 & 4 & Bất đối xứng (công khai) & Mặc định trên ESP32 qua \texttt{mbedtls}; máy thu kiểm tra bằng khóa công khai $Q$. \\ \hline
+HMAC-SHA256 (FIPS~198-1) & 32 & 2 & Đối xứng (khóa chung) & Cài đặt thuần C++ độc lập phần cứng; dùng cho host test và chế độ nhẹ trên ESP32. \\ \hline
+\end{tabularx}
+\end{table}
+
+\section{Công nghệ phát sóng vô tuyến 2,4~GHz không kết nối}
+\label{sec:theo_rf}
+Để bảo đảm khả năng tương thích tối đa với điện thoại di động trên thị trường (vốn khác nhau về phần cứng hỗ trợ BLE hay Wi-Fi Aware), đề tài kết hợp phát sóng kép trên băng tần ISM 2,4~GHz (2400--2483,5~MHz). Hình~\ref{fig:rf_spectrum} thể hiện cách bố trí kênh vô tuyến giúp giảm chồng lấn nhiễu trực tiếp: ba kênh quảng bá BLE 37 (2402~MHz), 38 (2426~MHz) và 39 (2480~MHz) nằm lệch khỏi trung tâm kênh xã hội Wi-Fi~6 (2437~MHz, băng thông 20~MHz).
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % Frequency axis
+  \draw[->, thick] (0,0) -- (13.4,0) node[right] {Tần số (MHz)};
+  \foreach \x/\f in {0.4/2400, 3.4/2420, 6.4/2440, 9.4/2460, 12.4/2480} {
+    \draw (\x,0) -- (\x,-0.12);
+    \node[below] at (\x,-0.14) {\f};
+  }
+
+  % Wi-Fi Channel 1, 6, 11 (Channel 6 highlighted)
+  \draw[gray!55, dashed, fill=gray!10] (0.7,0) .. controls (1.1,1.35) and (3.3,1.35) .. (3.7,0);
+  \node[gray!70] at (2.2,0.55) {Wi-Fi Ch 1 (2412)};
+
+  \draw[hcmutblue, very thick, fill=softblue!80] (4.45,0) .. controls (4.85,2.15) and (7.25,2.15) .. (7.65,0);
+  \node[text=hcmutblue, font=\scriptsize\bfseries, align=center] at (6.05,2.35) {Wi-Fi Kênh 6 (2437 MHz)\\Beacon + NAN Sync/Action};
+
+  \draw[gray!55, dashed, fill=gray!10] (8.2,0) .. controls (8.6,1.35) and (10.8,1.35) .. (11.2,0);
+  \node[gray!70] at (9.7,0.55) {Wi-Fi Ch 11 (2462)};
+
+  % BLE Advertising Channels 37, 38, 39
+  \fill[green!55!black!70] (0.58,0) rectangle (0.86,2.35);
+  \node[above, text=green!45!black, font=\scriptsize\bfseries, align=center] at (0.72,2.4) {BLE 37\\2402};
+
+  \fill[green!55!black!70] (4.16,0) rectangle (4.44,2.35);
+  \node[above, text=green!45!black, font=\scriptsize\bfseries, align=center] at (4.30,2.4) {BLE 38\\2426};
+
+  \fill[green!55!black!70] (12.26,0) rectangle (12.54,2.35);
+  \node[above, text=green!45!black, font=\scriptsize\bfseries, align=center] at (12.40,2.4) {BLE 39\\2480};
+\end{tikzpicture}%
+}
+\caption{Phân bổ phổ tần 2,4~GHz giữa ba kênh quảng bá BLE (37, 38, 39) và kênh xã hội Wi-Fi~6}
+\label{fig:rf_spectrum}
+\end{figure}
+
+Theo Mục~5.4 của ASTM F3411-22a, ba định dạng khung phát sóng được hiện thực gồm: (1) \textbf{BLE 4.x Legacy} (\texttt{ADV\_NONCONN\_IND}, 31~byte, Service UUID \texttt{0xFFFA}); (2) \textbf{Wi-Fi Beacon} (Table~20, Management Beacon mang Vendor IE \texttt{0xDD}, OUI \texttt{FA:0B:BC}, type \texttt{0x0D}, chu kỳ $\le 200$~TU); và (3) \textbf{Wi-Fi NAN} (Table~18 \& 19, gồm \textit{NAN Sync Beacon} đồng bộ cụm và \textit{NAN Service Discovery Action} với \textit{Service ID} \texttt{88:69:19:9D:92:09} là 48~bit đầu mã băm SHA-256 của chuỗi \texttt{"org.opendroneid.remoteid"}). Hình~\ref{fig:rf_frames} minh họa chi tiết cấu trúc đóng gói của cả ba loại khung.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  \tikzset{fcell/.style={draw=black!75, thick, minimum height=0.85cm, align=center}}
+
+  % Row 1: BLE Legacy
+  \node[anchor=west, font=\footnotesize\bfseries, text=green!45!black] at (0,3.15) {1. BLE 4.x Legacy (\texttt{ADV\_NONCONN\_IND}, tổng đúng 31~byte)};
+  \node[fcell, fill=softamber, minimum width=1.4cm] (a1) at (0.7,2.4) {\texttt{0x1E}\\Len=30};
+  \node[fcell, fill=softamber, minimum width=1.5cm, right=0pt of a1] (a2) {\texttt{0x16}\\Svc Data};
+  \node[fcell, fill=softgreen, minimum width=1.95cm, right=0pt of a2] (a3) {\texttt{0xFA 0xFF}\\UUID 0xFFFA};
+  \node[fcell, fill=softblue, minimum width=1.5cm, right=0pt of a3] (a4) {\texttt{0x0D}\\App Code};
+  \node[fcell, fill=softpurple, minimum width=1.45cm, right=0pt of a4] (a5) {\texttt{counter}\\(1 B)};
+  \node[fcell, fill=softteal, minimum width=5.6cm, right=0pt of a5] (a6) {\textbf{1 bản tin ASTM F3411-22a đơn lẻ} (25~byte)};
+
+  % Row 2: Wi-Fi Beacon
+  \node[anchor=west, font=\footnotesize\bfseries, text=hcmutblue] at (0,1.4) {2. Wi-Fi Beacon (IEEE~802.11, Kênh~6, Vendor-Specific IE \texttt{0xDD})};
+  \node[fcell, fill=gray!18, minimum width=2.4cm] (b1) at (1.2,0.65) {802.11 Header\\(\texttt{FC=0x8000}, 24 B)};
+  \node[fcell, fill=gray!12, minimum width=2.0cm, right=0pt of b1] (b2) {Fixed + SSID\\(12 B + SSID)};
+  \node[fcell, fill=softamber, minimum width=1.5cm, right=0pt of b2] (b3) {\texttt{0xDD} + Len\\(2 B)};
+  \node[fcell, fill=softgreen, minimum width=2.2cm, right=0pt of b3] (b4) {OUI \texttt{FA:0B:BC}\\+ \texttt{0x0D} (4 B)};
+  \node[fcell, fill=softpurple, minimum width=1.25cm, right=0pt of b4] (b5) {\texttt{ctr}\\(1 B)};
+  \node[fcell, fill=softteal, minimum width=4.05cm, right=0pt of b5] (b6) {\textbf{Message Pack \texttt{0xF2}}\\($3+25N$ B, mặc định 203 B)};
+
+  % Row 3: Wi-Fi NAN Action
+  \node[anchor=west, font=\footnotesize\bfseries, text=teal!75!black] at (0,-0.35) {3. Wi-Fi NAN Service Discovery Action (Kênh~6, \texttt{DA = 51:6F:9A:01:00:00})};
+  \node[fcell, fill=gray!18, minimum width=2.4cm] (c1) at (1.2,-1.1) {802.11 Action\\(\texttt{FC=0xD000}, 24 B)};
+  \node[fcell, fill=softamber, minimum width=2.15cm, right=0pt of c1] (c2) {Cat \texttt{0x04} + \texttt{0x09}\\OUI \texttt{50:6F:9A} \texttt{0x13}};
+  \node[fcell, fill=softgreen, minimum width=2.7cm, right=0pt of c2] (c3) {SDA \texttt{0x03} + Service ID\\\texttt{88:69:19:9D:92:09}};
+  \node[fcell, fill=softpurple, minimum width=1.75cm, right=0pt of c3] (c4) {\texttt{0x0D} + \texttt{ctr}\\(2 B)};
+  \node[fcell, fill=softteal, minimum width=4.4cm, right=0pt of c4] (c5) {\textbf{Message Pack \texttt{0xF2}}\\($3+25N$ B, mặc định 203 B)};
+\end{tikzpicture}%
+}
+\caption{Cấu trúc đóng gói khung phát sóng không kết nối của BLE Legacy, Wi-Fi Beacon và Wi-Fi NAN}
+\label{fig:rf_frames}
+\end{figure}
+
+\section{Nền tảng phần cứng ESP32-PICO-D4 và thiết bị thu Android}
+\label{sec:theo_hw}
+\subsection{Kiến trúc phần cứng M5StickC Plus (ESP32-PICO-D4)}
+Thiết bị phát Remote ID được xây dựng trên nền tảng \textbf{M5StickC Plus}~\cite{M5StickCPlus_Docs} sử dụng mô-đun hệ thống trong gói (SiP) \textbf{ESP32-PICO-D4}~\cite{ESP32_PICO_D4}. Chip tích hợp hai nhân Xtensa LX6 chạy tới 240~MHz, 320~KB SRAM dữ liệu, 4~MB Flash nội, bộ tăng tốc phần cứng mật mã, ba bộ UART và một mạch thu phát vô tuyến 2,4~GHz dùng chung cho cả Wi-Fi 802.11~b/g/n lẫn Bluetooth 4.2/BLE thông qua bộ chuyển mạch cộng sinh (\textit{RF Switch \& Software Coexistence}) trong ESP-IDF~\cite{ESP_IDF_v44}. Hình~\ref{fig:esp32_hw} trình bày sơ đồ khối phần cứng và phân bổ ngoại vi được khai thác trong đề tài.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, >=Stealth]
+  % ESP32-PICO-D4 container
+  \node[process, text width=3.1cm, minimum height=1.25cm] (cpu) at (3.2,2.2) {\textbf{Dual-Core Xtensa LX6}\\240~MHz (FreeRTOS)\\Core 0: RF / Core 1: App};
+  \node[data, text width=3.1cm, minimum height=1.1cm] (mem) at (3.2,0.55) {\textbf{Bộ nhớ tích hợp}\\320~KB DRAM\\4~MB SPI Flash (\texttt{huge\_app})};
+  \node[secbox, text width=3.1cm, minimum height=0.95cm] (crypto) at (3.2,-0.85) {\textbf{Tăng tốc mật mã / RNG}\\Hỗ trợ \texttt{mbedtls} ECDSA P-256};
+
+  \node[process, text width=2.8cm, minimum height=1.0cm] (u2) at (7.4,2.3) {\textbf{UART2 (FCSerial)}\\G33 (RX) / G32 (TX)\\115200 bps};
+  \node[process, text width=2.8cm, minimum height=1.0cm] (u0) at (7.4,0.85) {\textbf{UART0 (Serial)}\\USB-C Bridge\\Log + HIL RX};
+  \node[action, text width=2.8cm, minimum height=1.55cm] (rf) at (7.4,-0.85) {\textbf{Khối RF 2,4~GHz}\\Bluedroid BLE 4.2\\+ Wi-Fi 802.11 TX\\(\textit{SW Coexistence})};
+
+  \begin{scope}[on background layer]
+    \node[groupbox, fill=softblue!20, fit=(cpu)(mem)(crypto)(u2)(u0)(rf), inner sep=10pt, label={[font=\footnotesize\bfseries, text=hcmutblue]above:Bo mạch M5StickC Plus -- SiP ESP32-PICO-D4 (LCD chủ động tắt)}] (chip) {};
+  \end{scope}
+
+  % External interfaces
+  \node[hwbox, text width=3.1cm, minimum height=1.05cm] (grove) at (12.0,2.3) {\textbf{Cổng Grove HY2.0-4P}\\Nối Pixhawk TELEM\\hoặc CP2102 (HIL 1)};
+  \node[hwbox, text width=3.1cm, minimum height=1.05cm] (usbc) at (12.0,0.85) {\textbf{Cổng USB-C (5V)}\\Nạp firmware, cấp nguồn\\\& HIL 2 song công};
+  \node[action, fill=softgreen!90, text width=3.1cm, minimum height=1.2cm] (ant) at (12.0,-0.85) {\textbf{Ăng-ten 2,4~GHz nội}\\BLE (+9 dBm)\\Wi-Fi Ch 6 (17,75 dBm)};
+
+  \draw[biarrow] (cpu.east) -- (u2.west);
+  \draw[biarrow] (cpu.south east) -- (u0.west);
+  \draw[biarrow] (cpu.south) -- (mem.north);
+  \draw[biarrow] (mem.south) -- (crypto.north);
+  \draw[biarrow] (crypto.east) -- (rf.west);
+  \draw[biarrow] (u2.east) -- (grove.west);
+  \draw[biarrow] (u0.east) -- (usbc.west);
+  \draw[arrow, draw=green!50!black, line width=1.1pt] (rf.east) -- (ant.west);
+\end{tikzpicture}%
+}
+\caption{Sơ đồ khối phần cứng M5StickC Plus (ESP32-PICO-D4) và phân bổ giao diện ngoại vi trong đề tài}
+\label{fig:esp32_hw}
+\end{figure}
+
+\subsection{Nền tảng thu nhận Broadcast Remote ID trên thiết bị di động Android}
+Phía thu sử dụng điện thoại thông minh Android kết hợp ngăn xếp thu nhận chuẩn OpenDroneID~\cite{OpenDroneID_Android} (như ứng dụng \textit{Drone Scanner}~\cite{DroneScanner_App}). Hệ điều hành Android cung cấp đồng thời ba API thu quét tầng thấp: \texttt{BluetoothLeScanner} (lọc gói quảng bá theo Service UUID \texttt{0xFFFA}), \texttt{WifiManager} (đọc thẻ \textit{Information Element} \texttt{0xDD} mang OUI \texttt{FA:0B:BC} trong kết quả quét Beacon) và \texttt{WifiAwareManager} (đăng ký lắng nghe dịch vụ NAN \texttt{"org.opendroneid.remoteid"}). Nhờ cùng tuân thủ đặc tả ASTM F3411-22a, thiết bị phát ESP32 và ứng dụng thu Android hoàn toàn độc lập về phần mềm nhưng tương tác liền mạch qua không gian vô tuyến.

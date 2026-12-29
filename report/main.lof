@@ -1,0 +1,37 @@
+\babel@toc {vietnamese}{}\relax 
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {1.1}{\ignorespaces Bối cảnh quản lý vùng trời VLL và vai trò ``biển số điện tử'' của Broadcast Remote ID}}{1}{figure.caption.16}%
+\contentsline {figure}{\numberline {1.2}{\ignorespaces Lộ trình phát triển và hợp nhất các nhánh Git của dự án ESP32-RemoteID}}{5}{figure.caption.18}%
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {2.1}{\ignorespaces Kiến trúc khái niệm tổng quan của hệ thống và ánh xạ từ mô-đun / từ khóa đề tài sang nền tảng công nghệ}}{7}{figure.caption.20}%
+\contentsline {figure}{\numberline {2.2}{\ignorespaces Cấu trúc khung gói tin nhị phân của giao thức MAVLink v2}}{9}{figure.caption.22}%
+\contentsline {figure}{\numberline {2.3}{\ignorespaces Quan hệ giữa 6 loại bản tin 25~byte ASTM F3411-22a, kênh phát đơn BLE và Message Pack trên Wi-Fi}}{10}{figure.caption.24}%
+\contentsline {figure}{\numberline {2.4}{\ignorespaces Quy trình băm SHA-256, ký ECDSA P-256 (64~byte) và phân trang 4 trang theo ASTM F3411-22a}}{13}{figure.caption.28}%
+\contentsline {figure}{\numberline {2.5}{\ignorespaces Phân bổ phổ tần 2,4~GHz giữa ba kênh quảng bá BLE (37, 38, 39) và kênh xã hội Wi-Fi~6}}{15}{figure.caption.31}%
+\contentsline {figure}{\numberline {2.6}{\ignorespaces Cấu trúc đóng gói khung phát sóng không kết nối của BLE Legacy, Wi-Fi Beacon và Wi-Fi NAN}}{15}{figure.caption.32}%
+\contentsline {figure}{\numberline {2.7}{\ignorespaces Sơ đồ khối phần cứng M5StickC Plus (ESP32-PICO-D4) và phân bổ giao diện ngoại vi trong đề tài}}{16}{figure.caption.33}%
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {3.1}{\ignorespaces Sơ đồ khối chức năng tổng thể gửi -- nhận của hệ thống Broadcast Remote ID}}{20}{figure.caption.36}%
+\contentsline {figure}{\numberline {3.2}{\ignorespaces Sơ đồ đấu nối phần cứng cho ba chế độ vận hành: Pixhawk thật, HIL 1 (CP2102) và HIL 2 (USB-C song công)}}{22}{figure.caption.38}%
+\contentsline {figure}{\numberline {3.3}{\ignorespaces Kiến trúc phần mềm 6 tầng phân lập của thiết bị phát ESP32 Broadcast Remote ID}}{23}{figure.caption.40}%
+\contentsline {figure}{\numberline {3.4}{\ignorespaces Lưu đồ kiểm định độ tuổi mẫu vị trí trong \texttt {RidLocationAgeMonitor}}}{25}{figure.caption.42}%
+\contentsline {figure}{\numberline {3.5}{\ignorespaces Máy trạng thái chốt điểm cất cánh (\texttt {RidTakeoffSnapshot}) và cổng kiểm soát \textit {System Message}}}{25}{figure.caption.43}%
+\contentsline {figure}{\numberline {3.6}{\ignorespaces Giản đồ thời gian lập lịch phát sóng kép BLE Legacy và Wi-Fi Beacon/NAN trên cùng ăng-ten 2,4~GHz}}{26}{figure.caption.44}%
+\contentsline {figure}{\numberline {3.7}{\ignorespaces Biểu đồ tuần tự trao đổi bản tin MAVLink v2, chốt cất cánh và phát sóng RF tới thiết bị thu}}{27}{figure.caption.45}%
+\contentsline {figure}{\numberline {3.8}{\ignorespaces Kiến trúc phân lớp phía thiết bị thu và ứng dụng phần mềm giám sát Android}}{28}{figure.caption.46}%
+\contentsline {figure}{\numberline {3.9}{\ignorespaces Cơ chế quét, phân tách định danh và quản lý đồng thời nhiều UAV tại thiết bị thu}}{29}{figure.caption.47}%
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {4.1}{\ignorespaces Bản đồ tổ chức chương trình và phân cụm 6 nhóm mô-đun mã nguồn (44 header, 26 tệp nguồn)}}{30}{figure.caption.48}%
+\contentsline {figure}{\numberline {4.2}{\ignorespaces Biểu đồ phụ thuộc mô-đun và ranh giới trừu tượng hóa phần cứng (Hardware Abstraction)}}{31}{figure.caption.49}%
+\contentsline {figure}{\numberline {4.3}{\ignorespaces Luồng thực thi chương trình từ \texttt {setup()} đến vòng lặp chính phi-chặn \texttt {loop()} trên ESP32}}{33}{figure.caption.51}%
+\addvspace {10\p@ }
+\contentsline {figure}{\numberline {5.1}{\ignorespaces Tỷ lệ sử dụng bộ nhớ RAM tĩnh và Flash chương trình trên M5StickC Plus (\texttt {huge\_app.csv})}}{38}{figure.caption.55}%
+\contentsline {figure}{\numberline {5.2}{\ignorespaces Tăng trưởng tuyến tính số khung BLE và Wi-Fi phát ra trên M5StickC Plus theo thời gian (0 lỗi)}}{41}{figure.caption.58}%
+\contentsline {figure}{\numberline {5.3}{\ignorespaces So sánh chu kỳ phát BLE thực tế tại mốc $t = 928{,}0$~s với ngưỡng chuẩn ASTM (\texttt {BUR0010}/\texttt {BUR0020})}}{41}{figure.caption.59}%
+\contentsline {figure}{\numberline {5.4}{\ignorespaces Sơ đồ bố trí thí nghiệm thực tế cho hai kịch bản HIL 1 (UART2/CP2102) và HIL 2 (USB-C song công)}}{42}{figure.caption.60}%
+\contentsline {figure}{\numberline {5.5}{\ignorespaces Mô hình thử nghiệm HIL 2 dùng 1 cáp USB-C (\texttt {COM3}) sau 19,7~phút chạy liên tục (8.581 gói MAVLink v2, 4.091 khung BLE, 5.509 Wi-Fi Beacon, 0 lỗi)}}{43}{figure.caption.61}%
+\contentsline {figure}{\numberline {5.6}{\ignorespaces Ảnh chụp màn hình terminal song công (\texttt {COM3}) tại mốc $t = 1000{,}6$~s: đồng thời bơm MAVLink v2 (5.227 gói) và nhận log \texttt {ESP32>} (\texttt {rx\_ms = 58~ms}, \texttt {beacon\_tx = 4674}, \texttt {ok = 3472}, \texttt {err = 0})}}{44}{figure.caption.62}%
+\contentsline {figure}{\numberline {5.7}{\ignorespaces Kết quả thu sóng và giải mã Broadcast Remote ID thực tế trên ứng dụng \textit {Drone Scanner} (Android)}}{45}{figure.caption.64}%
+\addvspace {10\p@ }
+\addvspace {10\p@ }
+\addvspace {10\p@ }

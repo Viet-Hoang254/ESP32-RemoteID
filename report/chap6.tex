@@ -1,0 +1,28 @@
+\section{Kết luận}
+Đồ án đã hoàn thành mục tiêu thiết kế, hiện thực và kiểm chứng thiết bị \textbf{Broadcast Remote ID} độc lập trên nền tảng M5StickC Plus (ESP32-PICO-D4) dựa trên dữ liệu telemetry từ Flight Controller tuân thủ chuẩn \textbf{ASTM F3411-22a}~\cite{ASTM_F3411_22a}. Các kết quả trọng tâm đạt được gồm:
+\begin{enumerate}[leftmargin=1.5em,itemsep=3pt]
+    \item \textbf{Hoàn thiện thiết kế hệ thống gửi -- nhận toàn trình:} Phân tích rõ kiến trúc và công nghệ hiện thực riêng cho cả ba nhóm thiết bị (nguồn telemetry Flight Controller / HIL, thiết bị phát M5StickC Plus và thiết bị thu kèm ứng dụng Android), đồng thời làm rõ cơ chế quét và phân tách đồng thời nhiều UAV trên băng tần 2,4~GHz.
+    \item \textbf{Kiến trúc firmware mô-đun hóa cao (6 tầng, 44 header, 26 nguồn):} Tách biệt lõi C++ chuẩn khỏi tầng phần cứng ESP32 qua các giao diện trừu tượng; xử lý chuẩn hóa 6 bản tin MAVLink v2 vào \texttt{DroneStateV1} kèm các lớp an toàn kiểm định tuổi mẫu vị trí, chốt điểm cất cánh và chứng cứ thời gian UTC.
+    \item \textbf{Đầy đủ 6 bản tin ASTM F3411-22a, Message Pack và xác thực mật mã:} Hiện thực đủ 6 bản tin 25~byte, gói \textit{Message Pack} (1--9 bản tin) và lớp ký số đa trang ECDSA P-256 (RFC~6979 qua \texttt{mbedtls}) / HMAC-SHA256 bảo toàn bộ đếm theo \texttt{BUR0060}.
+    \item \textbf{Phát sóng kép 2,4~GHz ổn định và kiểm chứng thực tế:} Khắc phục dứt điểm lỗi cộng sinh \texttt{WIFI\_PS\_NONE} $\rightarrow$ \texttt{WIFI\_PS\_MIN\_MODEM}, chạy ổn định gần 20~phút liên tục (4.091 khung BLE, 5.509 Wi-Fi Beacon, 0 lỗi) với RAM~22,1\% và Flash~48,0\%; kiểm chứng thành công hai kịch bản HIL (UART2/CP2102 và USB--UART0 song công) và giải mã đầy đủ thông số bay trên ứng dụng \textit{Drone Scanner}.
+\end{enumerate}
+
+\section{Hạn chế còn tồn tại}
+Bên cạnh các kết quả đã xác minh, hệ thống vẫn còn một số hạn chế cần ghi nhận thẳng thắn:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Chưa có thử nghiệm bay thực địa ngoài trời:} Hệ thống hiện mới được kiểm chứng theo mô hình HIL với dữ liệu MAVLink v2 giả lập và thu nhận ở cự ly gần trong phòng; chưa gắn lên UAV sử dụng Pixhawk thật để đo cự ly phủ sóng cực đại ngoài trời và thực nghiệm đồng thời nhiều thiết bị phát thật.
+    \item \textbf{Chưa gắn mô-đun GNSS độc lập:} \textit{System Message} hiện được giữ ở trạng thái an toàn \texttt{mode = OFF} (\texttt{BUR0030 = OPEN}) do chưa có nguồn UTC độc lập với Flight Controller.
+    \item \textbf{Giới hạn phần cứng chip ESP32-PICO-D4:} Không hỗ trợ \textit{Bluetooth 5.x Long Range (LE Coded PHY)} và công suất Wi-Fi bị giới hạn ở 17,50--17,75~dBm khi cộng sinh với BLE.
+    \item \textbf{Cấu hình định danh và khóa phát triển:} Các chuỗi \textit{Basic ID}, \textit{Operator ID}, \textit{Self-ID} và khóa ký ECDSA hiện khai báo tĩnh tại thời điểm biên dịch (\textit{development-only}).
+    \item \textbf{Vượt ngưỡng nhẹ chu kỳ BLE \texttt{LOCATION} ($\approx 1{,}06\%$):} Do tác vụ ký ECDSA chạy đồng bộ trên cùng \texttt{loopTask} với chu kỳ in log Serial.
+\end{itemize}
+
+\section{Hướng phát triển}
+Để đưa thiết bị tiến gần hơn tới chuẩn thương mại và triển khai thực địa, đề tài đề xuất năm hướng phát triển tiếp theo:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Đo kiểm thực địa với Pixhawk và nhiều UAV đồng thời:} Dùng cáp chuẩn Grove 2,0~mm $\leftrightarrow$ GH1.25 nối trực tiếp vào Pixhawk thật, đánh giá cự ly thu sóng của BLE Legacy, Wi-Fi Beacon và Wi-Fi NAN ngoài trời cũng như độ ổn định khi nhiều thiết bị phát hoạt động song song.
+    \item \textbf{Tối ưu thời gian thực đa nhân:} Tách tác vụ ký ECDSA P-256 sang task FreeRTOS riêng biệt trên nhân còn lại và tắt log chẩn đoán dài trong bản phát hành để triệt tiêu hoàn toàn các mẫu \texttt{overDeadline}.
+    \item \textbf{Tích hợp GNSS rời (NMEA/PPS):} Bổ sung nguồn vị trí và thời gian UTC độc lập nhằm đáp ứng đầy đủ \texttt{BUR0030} và kích hoạt phát \textit{System Message} ở chế độ \texttt{STRICT}.
+    \item \textbf{Nâng cấp phần cứng sang ESP32-S3 / ESP32-C3:} Mở rộng thêm phương thức \textit{Bluetooth 5.x Long Range (LE Coded PHY S=8)} để tăng đáng kể tầm phủ sóng vô tuyến.
+    \item \textbf{Quản lý cấu hình động và bảo mật khóa phần cứng:} Lưu định danh trong bộ nhớ NVS cho phép cấu hình qua giao diện Web/MAVLink (\texttt{OPEN\_DRONE\_ID\_*}) và tích hợp phần tử bảo mật phần cứng (như ATECC608A) nhằm bảo vệ tuyệt đối khóa bí mật ECDSA.
+\end{enumerate}
